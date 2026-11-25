@@ -149,11 +149,17 @@ elif [ ! -s "$det_json" ]; then
   echo "$det_out" | tail -4
 else
   python3 - "$det_json" "$BASE_SANNYSOFT/before-detector-sannysoft-lightpanda.json" <<'PY' > /tmp/stealth-check-det.diff
-import json, sys
+import json, re, sys
 now = json.load(open(sys.argv[1]))
 base = json.load(open(sys.argv[2]))
-nd = {r.split(" = ")[0]: r for r in now.get("rows", []) if " = " in r}
-bd = {r.split(" = ")[0]: r for r in base.get("rows", []) if " = " in r}
+def norm(rs):
+    # STEALTHPANDA: errorStacklength is allocation-dependent and jitters
+    # run-to-run in V8 (894/846/894 observed on one binary; real Chrome
+    # flakes identically) — compare the field's presence, not its value.
+    return {r.split(" = ")[0]: re.sub(r'"errorStacklength": \d+', '"errorStacklength": #', r)
+            for r in rs if " = " in r}
+nd = norm(now.get("rows", []))
+bd = norm(base.get("rows", []))
 diffs = [k for k in sorted(set(nd) | set(bd)) if nd.get(k) != bd.get(k)]
 print(f"rows now={len(nd)} base={len(bd)} diffs={len(diffs)}")
 for k in diffs[:10]:
