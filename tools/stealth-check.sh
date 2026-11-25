@@ -20,7 +20,7 @@ CAP="$PWD/docs/stealthpanda/captures"
 TAG="${1:-check-$(date +%Y%m%d-%H%M%S)}"
 BASE_VECTORS="$CAP/final27-vectors.txt"
 BASE_ORACLE="$CAP/final27-oracle-report.txt"
-BASE_SANNYSOFT="$CAP/final27-sannysoft"
+BASE_SANNYSOFT="$CAP/merge-240f6b81-sannysoft-baseline" # refreshed after the 380-commit upstream merge: PHANTOM_OVERFLOW stack-length and sannysoft-page cHeight drift are upstream/V8-build evolution (Chrome cross-check bit-identical; window geometry pinned values unchanged) — see RESEARCH_LOG 2026-11-26
 REF_TLS="$CAP/reference-tls-chrome157.jsonl"
 
 RED=$'\033[31m'; GREEN=$'\033[32m'; YELLOW=$'\033[33m'; BOLD=$'\033[1m'; OFF=$'\033[0m'
