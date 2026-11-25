@@ -61,7 +61,7 @@ mode: Mode,
 // one message at a time.
 message_arena: std.heap.ArenaAllocator,
 
-// Allocations that live for the whole session (subscriptions).
+// Allocations that live for the whole session (subscriptions, preload scripts).
 session_arena: std.heap.ArenaAllocator,
 
 // The active session
@@ -89,6 +89,9 @@ pending: std.ArrayList(*script.Pending) = .empty,
 // The HTTP session's execute/sync and execute/async, awaiting a promise or
 // the callback an async script was handed.
 execute_pending: std.ArrayList(*execute.Pending) = .empty,
+
+// script.addPreloadScript registrations, run in each new document
+preload_scripts: std.ArrayList(script.PreloadScript) = .empty,
 
 // The HTTP session's timeouts. BiDi has no equivalent.
 timeouts: Timeouts = .{},
@@ -122,7 +125,7 @@ pub const Reply = union(enum) {
 // GET /session/{id}); never both.
 pub const Origin = union(enum) {
     socket: posix.socket_t,
-    session: struct { id: [36]u8, worker: *Server.Worker },
+    session: struct { id: [36]u8, worker: *Server.Worker, accept_insecure_certs: bool },
 };
 
 const InputMessage = struct {
@@ -177,11 +180,16 @@ pub fn init(self: *BiDi, app: *App, inbox: *Inbox, origin: Origin) !void {
     try self.browser.init(app, .{});
     errdefer self.browser.deinit();
 
+    if (origin == .session and origin.session.accept_insecure_certs) {
+        try self.browser.http_client.setTlsVerify(false);
+    }
+
     self.notification = try Notification.init(allocator);
     errdefer self.notification.deinit();
 
     try self.newUserContext("default");
     try @import("browsing_context.zig").registerNotifications(self);
+    try script.registerNotifications(self);
 }
 
 pub fn deinit(self: *BiDi) void {
@@ -260,17 +268,31 @@ pub fn replaceSession(self: *BiDi, id: []const u8) !void {
 
 fn newUserContext(self: *BiDi, id: []const u8) !void {
     const session = try self.browser.newSession(self.notification);
-    self.user_context = .{ .session = session, .id_len = @intCast(id.len), .id_buf = undefined };
-    @memcpy(self.user_context.id_buf[0..id.len], id);
+    self.user_context = .{ .session = session, ._id = .init(id) };
 }
 
-const UserContext = struct {
-    id_len: u8,
-    id_buf: [36]u8, // "default" or uuid
+pub const UserContext = struct {
+    _id: Id,
     session: *Session,
 
+    // "default" or a uuid, so it fits a fixed buffer.
+    pub const Id = struct {
+        len: u8,
+        buf: [36]u8,
+
+        pub fn init(value: []const u8) Id {
+            var self: Id = .{ .len = @intCast(value.len), .buf = undefined };
+            @memcpy(self.buf[0..value.len], value);
+            return self;
+        }
+
+        pub fn slice(self: *const Id) []const u8 {
+            return self.buf[0..self.len];
+        }
+    };
+
     pub fn id(self: *const UserContext) []const u8 {
-        return self.id_buf[0..self.id_len];
+        return self._id.slice();
     }
 
     pub fn isDefault(self: *const UserContext) bool {
@@ -337,6 +359,10 @@ pub fn onMessage(self: *BiDi, data: []const u8) anyerror!void {
         input,
         storage,
         emulation,
+        // An implementation may define extension modules. These must have a
+        // module name that contains a single colon ":" character.
+        // https://www.w3.org/TR/webdriver-bidi/#protocol-modules
+        @"lp:browsingContext",
     }, method[0..i]) orelse return unknownCommand(&cmd, method);
 
     // Only the session module is reachable without a session (it's what
@@ -354,6 +380,7 @@ pub fn onMessage(self: *BiDi, data: []const u8) anyerror!void {
         .input => @import("input.zig").processMessage(&cmd, action),
         .storage => @import("storage.zig").processMessage(&cmd, action),
         .emulation => @import("emulation.zig").processMessage(&cmd, action),
+        .@"lp:browsingContext" => @import("lp.zig").processMessage(&cmd, action),
     };
     result catch |err| {
         if (err == error.UnknownCommand and cmd.answered == false) {
@@ -490,7 +517,7 @@ pub const Command = struct {
 
 // An event is delivered when its name is subscribed exactly, or its module
 // is ("browsingContext" covers "browsingContext.load").
-fn subscribed(self: *const BiDi, name: []const u8) bool {
+pub fn subscribed(self: *const BiDi, name: []const u8) bool {
     for (self.subscriptions.items) |sub| {
         if (std.mem.eql(u8, sub.event, name)) {
             return true;

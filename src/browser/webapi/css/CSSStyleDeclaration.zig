@@ -77,7 +77,7 @@ fn applyDeclarations(self: *CSSStyleDeclaration, declarations: CssParser.Declara
     while (it.next()) |declaration| {
         try self.applyParsedDeclaration(declaration, frame);
     }
-    try self.storage().trim(frame._factory.storageAllocator());
+    try self.storage().trim(frame.page.recycling);
 }
 
 pub fn length(self: *const CSSStyleDeclaration) u32 {
@@ -214,14 +214,7 @@ fn cascadedValue(self: *const CSSStyleDeclaration, id: properties.Id, frame: *Fr
         const owner = element.ownerFrame(frame) orelse break :computed;
         const style_manager = &owner._style_manager;
         switch (id) {
-            .display => {
-                if (style_manager.hasDisplayNone(element)) {
-                    return "none";
-                }
-                if (style_manager.hasDisplayContents(element)) {
-                    return "contents";
-                }
-            },
+            .display => return computedDisplay(style_manager, element, owner),
             .visibility => if (style_manager.hasVisibilityHiddenInherited(element)) {
                 return "hidden";
             },
@@ -549,8 +542,7 @@ fn resolvedDimension(element: *Element, dimension: enum { width, height }, frame
         return "auto";
     }
     const value = switch (dimension) {
-        .width => element.boxAxis(frame, .width),
-        .height => element.boxAxis(frame, .height),
+        inline else => |d| element.computedAxis(frame, @field(Element.Axis, @tagName(d))),
     };
     return frame.local_arena.print("{d}px", .{value}) catch "auto";
 }
@@ -669,6 +661,11 @@ fn setPropertyImpl(self: *CSSStyleDeclaration, id: properties.Id, value: []const
         return x or y;
     }
 
+    if (id == .display and color.usesSubstitution(value) == false and StyleManager.DisplayKeyword.isValid(value) == false) {
+        // An invalid value leaves the declaration as it was
+        return false;
+    }
+
     // Normalize the value for canonical serialization
     const normalized_value = blk: {
         if (isColorProperty(id)) {
@@ -686,7 +683,7 @@ fn setPropertyImpl(self: *CSSStyleDeclaration, id: properties.Id, value: []const
         break :blk try normalizePropertyValue(frame.local_arena, id, value);
     };
 
-    const allocator = frame._factory.storageAllocator();
+    const allocator = frame.page.recycling;
     if (self.findProperty(id)) |existing| {
         if (!std.mem.eql(u8, existing.value(), normalized_value)) {
             try existing.setValue(allocator, normalized_value);
@@ -740,7 +737,7 @@ fn removeDeclared(self: *CSSStyleDeclaration, id: properties.Id, frame: *Frame) 
     const index = self.storage().findIndex(id) orelse return null;
     // freed with the entry
     const old_value = try frame.call_arena.dupe(u8, self.storage().entries()[index].value());
-    self.storage().removeAt(frame._factory.storageAllocator(), index);
+    self.storage().removeAt(frame.page.recycling, index);
     return old_value;
 }
 
@@ -750,18 +747,25 @@ fn removeDeclared(self: *CSSStyleDeclaration, id: properties.Id, frame: *Frame) 
 fn syncStyleAttribute(self: *CSSStyleDeclaration, changed: ?properties.Id, frame: *Frame) !void {
     const element = switch (self._owner) {
         .inline_style => |el| el,
-        .rule => |rule| return rule.asCSSRule().changed(frame),
+        .rule => |rule| {
+            const css_rule = rule.asCSSRule();
+            if (changed) |id| {
+                return css_rule.declarationChanged(id, frame);
+            }
+            return css_rule.changed(frame);
+        },
         .none, .computed => return,
     };
     const css_text = try self.getCssText(frame);
     self._syncing = true;
     defer self._syncing = false;
     if (changed) |id| {
-        // Carousels write a transform or an opacity on every slide each
-        // frame: one doesn't need every cached style and width recomputed.
-        const style_manager = &(element.ownerFrame(frame) orelse frame)._style_manager;
-        if (style_manager.inlineStyleWritten(element, id)) {
-            return element._attributes.putInertStyle(.wrap(css_text), element, frame);
+        if (element.ownerFrame(frame)) |owner| {
+            // Carousels write a transform or an opacity on every slide each
+            // frame: one doesn't need every cached style and width recomputed.
+            if (owner._style_manager.inlineStyleWritten(element, id)) {
+                return element._attributes.putInertStyle(.wrap(css_text), element, frame);
+            }
         }
     }
     try element.setAttributeSafe(comptime .wrap("style"), .wrap(css_text), frame);
@@ -783,7 +787,7 @@ pub fn styleAttributeChanged(self: *CSSStyleDeclaration, text: ?[]const u8, fram
 
 // Keeps the capacity: a new set of declarations usually follows.
 fn clearProperties(self: *CSSStyleDeclaration, frame: *Frame) void {
-    self.storage().clear(frame._factory.storageAllocator());
+    self.storage().clear(frame.page.recycling);
 }
 
 fn getFloat(self: *const CSSStyleDeclaration, frame: *Frame) []const u8 {
@@ -874,7 +878,7 @@ fn storage(self: *const CSSStyleDeclaration) *DeclarationBlock {
 /// A style rule's block as a sheet stores it.
 pub fn parseBlock(text: []const u8, frame: *Frame) !DeclarationBlock {
     var parsed: CSSStyleDeclaration = .{};
-    errdefer parsed._declarations.deinit(frame._factory.storageAllocator());
+    errdefer parsed._declarations.deinit(frame.page.recycling);
     try parsed.applyDeclarations(CssParser.parseStyleBlock(text), frame);
     return parsed._declarations;
 }
@@ -1442,6 +1446,28 @@ fn initialValue(id: properties.Id) []const u8 {
     };
 }
 
+// The cascade's `display`, resolved: `display` doesn't inherit, so only an
+// explicit `inherit` reads the parent's.
+fn computedDisplay(style_manager: *StyleManager, element: *Element, frame: *Frame) []const u8 {
+    var current = element;
+    while (true) {
+        // Also the UA's hidden elements, and an ancestor's none an inherit reaches
+        if (style_manager.hasDisplayNone(current)) {
+            return "none";
+        }
+        if (style_manager.hasDisplayContents(current)) {
+            return "contents";
+        }
+        switch (style_manager.displayKeyword(current)) {
+            .ua => return getDefaultDisplay(current),
+            .inherit => current = current.asNode().flatTreeParentElement(frame) orelse return initialValue(.display),
+            // Only the root gets here with contents: it computes to block there
+            .contents => return "block",
+            else => |keyword| return keyword.computed().?,
+        }
+    }
+}
+
 /// The UA stylesheet's value for `element`, when it isn't the initial value.
 fn uaDefaultValue(element: *const Element, id: properties.Id) ?[]const u8 {
     return switch (id) {
@@ -1548,6 +1574,10 @@ test "WebApi: CSSStyleDeclaration computed transform" {
 
 test "WebApi: CSSStyleDeclaration computed content" {
     try testing.htmlRunner("css/computed_content.html", .{});
+}
+
+test "WebApi: CSSStyleDeclaration computed display" {
+    try testing.htmlRunner("css/computed_display.html", .{});
 }
 
 test "WebApi: CSSStyleDeclaration computed inheritance" {

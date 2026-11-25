@@ -19,6 +19,8 @@
 const std = @import("std");
 const lp = @import("lightpanda");
 
+const RecyclingAllocator = @import("../RecyclingAllocator.zig");
+
 const js = @import("js/js.zig");
 
 const Frame = @import("Frame.zig");
@@ -76,8 +78,12 @@ dom_version: usize = 0,
 
 // Moves for every change that can alter a selector match or cascaded value,
 // non-tree state included, but not for attribute writes no selector reads
-// (see frame/change.zig); validates the StyleManager memo.
+// nor tree changes whose entries the StyleManager dropped itself (see
+// frame/change.zig); validates the StyleManager memo.
 style_version: usize = 0,
+
+// The next Element._style_slot to hand out.
+next_style_slot: u32 = 1,
 
 // Monotonic creation counter for BroadcastChannels in this Page. A postMessage
 // captures the current value so delivery targets only channels that existed
@@ -100,6 +106,9 @@ factory: Factory,
 // objects allocate out of this.
 _arena: *lp.Arena,
 arena: Allocator,
+
+_recycling: RecyclingAllocator,
+recycling: Allocator,
 
 // Lazily-created per-node state, kept out of the nodes themselves because
 // few nodes ever need it. Keyed by node pointer and held by the Page, not a
@@ -170,7 +179,7 @@ _file_lists: std.ArrayList(*FileList) = .empty,
 
 // Identity tracking for the main world. All main-world contexts in this Page
 // share this, ensuring object identity works across same-origin frames.
-identity: js.Identity = .{},
+identity: js.Identity,
 
 // Finalizer callbacks for Zig instances exposed to v8 in this Page. Keyed by
 // Zig instance ptr. The backing FinalizerCallback.Identity structs come from
@@ -286,13 +295,19 @@ pub fn init(self: *Page, session: *Session, frame_id: u32) !void {
     self.* = .{
         .session = session,
         .frame = undefined,
+        .factory = undefined,
+        .recycling = undefined,
         ._arena = arena,
         .arena = arena.allocator(),
-        .factory = Factory.init(self, arena.allocator(), &session.browser.documents),
+        ._recycling = .init(arena.allocator()),
         .globals = .init(session.browser.app.allocator),
+        .identity = .{ .allocator = session.browser.app.allocator },
         .event_listeners = .init(arena.allocator()),
         .log_context = .{ .id = log.nextPageId(), .url = &self.frame.url },
     };
+    errdefer self.identity.deinit();
+    self.recycling = self._recycling.allocator();
+    self.factory = Factory.init(self, arena.allocator(), &session.browser.documents);
     self.queued_navigation = &self.queued_navigation_1;
 
     try Frame.init(&self.frame, frame_id, self, .{});
@@ -384,7 +399,6 @@ pub fn deinit(self: *Page) void {
     defer session.browser.env.memoryPressureNotification(.moderate);
 
     self.identity.deinit();
-    self.identity = .{};
 
     // Force cleanup all remaining finalized objects.
     {

@@ -96,6 +96,7 @@ pub const JsApi = struct {
         pub const constructor_alias = "SVGRect";
         pub const constructible_with_alias = true;
         pub var class_id: bridge.ClassId = undefined;
+        pub const optional_identity = true;
     };
 
     pub const constructor = bridge.constructor(DOMRect.init, .{});

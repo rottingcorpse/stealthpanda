@@ -301,7 +301,9 @@ const CommonOptions = .{
     .{ .name = "experimental_features", .type = ExperimentalFeatures, .default = ExperimentalFeatures{} },
     .{ .name = "load_resources", .type = LoadResources, .default = if (lp.build_config.stealth_surface) LoadResources{ .worker = true, .iframe = true, .stylesheet = true, .image = true } else LoadResources{} }, // STEALTHPANDA: workers+iframes on by default (a Chrome-shaped browser runs both; absence is the tell — Incapsula/reese84 and CF-turnstile challenges live in iframes); stood-down (internal test) builds keep the stock defaults
     .{ .name = "v8_flags_unsafe", .type = ?[]const u8 },
-    .{ .name = "v8_gc_hint_floor_mb", .type = ?u16 },
+    .{ .name = "v8_gc_auto_min_mb", .type = ?u16 },
+    .{ .name = "v8_gc_request_min_mb", .type = ?u16 },
+    .{ .name = "v8_gc_hint_floor_mb", .type = ?u16, .deprecated = "use --v8-gc-request-min-mb" },
     .{ .name = "v8_max_heap_mb", .type = ?u32 },
     .{ .name = "watchdog_ms", .type = ?u32 },
     .{
@@ -350,6 +352,16 @@ fn dumpValidator(_: Allocator, args: *std.process.Args.Iterator, target: *?DumpF
     // Means we couldn't get something like `--dump html` but we do have
     // `--dump`; which should fall to `html` by default.
     target.* = .html;
+}
+
+const McpTools = lp.mcp.tools.Enabled;
+
+/// A repeated `--tools` adds to the list.
+fn toolsValidator(_: Allocator, args: *std.process.Args.Iterator, target: *?McpTools) !void {
+    const str = args.next() orelse return error.MissingArgument;
+    var enabled = try lp.mcp.tools.parseEnabled(str);
+    if (target.*) |earlier| enabled.setUnion(earlier);
+    target.* = enabled;
 }
 
 pub const AiProvider = std.meta.Tag(zenai.provider.Client);
@@ -434,6 +446,7 @@ pub const Commands = cli.Builder(.{
             .{ .name = "advertise_host", .type = ?[]const u8 },
             // Repeatable; one server can speak several on the same port.
             .{ .name = "protocol", .type = Protocol, .multiple = true },
+            .{ .name = "cdp_allow_timezone_override", .type = bool },
             .{ .name = "cdp_max_connections", .type = u16, .default = 16 },
             .{ .name = "cdp_max_pending_connections", .type = u16, .default = 128 },
             .{ .name = "cdp_max_message_size", .type = u32, .default = 1024 * 1024 },
@@ -455,6 +468,7 @@ pub const Commands = cli.Builder(.{
             .{ .name = "strip_mode", .type = dump.Opts.Strip, .default = dump.Opts.Strip{} },
             .{ .name = "dump_selector", .type = ?[:0]const u8 },
             .{ .name = "dump_max_bytes", .type = ?u32 },
+            .{ .name = "png_mode", .type = lp.screenshot.Mode, .default = .layout },
             .{ .name = "fail_on_http_error", .type = bool },
             .{ .name = "markdown_alternate", .type = bool },
             .{ .name = "wait_ms", .type = u32, .default = 5_000 },
@@ -489,6 +503,8 @@ pub const Commands = cli.Builder(.{
             .{ .name = "host", .type = []const u8, .default = "127.0.0.1" },
             .{ .name = "cdp_port", .type = ?u16 },
             .{ .name = "http_session_timeout", .type = u32, .default = 0 },
+            .{ .name = "tools", .type = ?McpTools, .validator = toolsValidator, .choices = &lp.mcp.tools.tool_names },
+            .{ .name = "list_tools", .type = bool },
         },
         .shared_options = CommonOptions,
     },
@@ -501,6 +517,7 @@ pub const Commands = cli.Builder(.{
             .{ .name = "base_url", .type = ?[:0]const u8 },
             .{ .name = "system_prompt", .type = ?[:0]const u8 },
             .{ .name = "task", .type = ?[]const u8 },
+            .{ .name = "temperature", .type = ?f32 },
             .{ .name = "trace", .type = ?[]const u8, .path = true },
             .{ .name = "trace_results", .type = bool },
             .{ .name = "save", .type = ?[]const u8, .path = true },
@@ -674,21 +691,29 @@ pub fn v8Flags(self: *const Config) ?[]const u8 {
     };
 }
 
+pub fn v8GCAutoMinMb(self: *const Config) ?u16 {
+    const mb = switch (self.mode) {
+        inline .serve, .fetch, .mcp, .agent => |opts| opts.v8_gc_auto_min_mb orelse 32,
+        else => unreachable,
+    };
+    return if (mb == 0) null else mb;
+}
+
+pub fn v8GCRequestMin(self: *const Config) ?u64 {
+    const mb = switch (self.mode) {
+        .fetch => |opts| opts.v8_gc_request_min_mb orelse opts.v8_gc_hint_floor_mb,
+        inline .serve, .mcp, .agent => |opts| opts.v8_gc_request_min_mb orelse opts.v8_gc_hint_floor_mb orelse 1,
+        else => unreachable,
+    } orelse return null;
+
+    return 1024 * 1024 * @as(u64, @intCast(mb));
+}
+
 pub fn v8MaxHeapMb(self: *const Config) ?u32 {
     return switch (self.mode) {
         inline .serve, .fetch, .mcp, .agent => |opts| opts.v8_max_heap_mb,
         else => unreachable,
     };
-}
-
-pub fn v8GCHintFloor(self: *const Config) ?u64 {
-    const mb = switch (self.mode) {
-        .fetch => |opts| opts.v8_gc_hint_floor_mb,
-        inline .serve, .mcp, .agent => |opts| opts.v8_gc_hint_floor_mb orelse 1,
-        else => unreachable,
-    } orelse return null;
-
-    return 1024 * 1024 * @as(u64, @intCast(mb));
 }
 
 pub fn httpProxy(self: *const Config) ?[:0]const u8 {
@@ -1013,11 +1038,28 @@ pub fn httpSessionTimeout(self: *const Config) ?u64 {
     };
 }
 
+/// The tools the MCP server exposes: every one unless `--tools` named some.
+pub fn mcpTools(self: *const Config) McpTools {
+    return switch (self.mode) {
+        .mcp => |opts| opts.tools orelse .full,
+        else => .full,
+    };
+}
+
 pub fn maxPendingConnections(self: *const Config) u31 {
     return switch (self.mode) {
         .serve => |opts| opts.cdp_max_pending_connections,
         .mcp => 128,
         else => unreachable,
+    };
+}
+
+/// Off by default: the override moves the time zone of the whole process, so
+/// every connection sees it, not only the one that asked.
+pub fn cdpAllowTimezoneOverride(self: *const Config) bool {
+    return switch (self.mode) {
+        .serve => |opts| opts.cdp_allow_timezone_override,
+        else => false,
     };
 }
 
@@ -1552,6 +1594,43 @@ test "Config: parseArgs --http-session-timeout" {
         const proc_args: std.process.Args = .{ .vector = &argv };
         const config = try parseArgs(arena.allocator(), proc_args);
         try std.testing.expectEqual(null, config.httpSessionTimeout());
+    }
+}
+
+test "Config: mcp --tools and --list-tools" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+
+    {
+        const argv = [_][*:0]const u8{ "lightpanda", "mcp" };
+        const config = try parseArgs(arena.allocator(), .{ .vector = &argv });
+        try std.testing.expectEqual(McpTools.full, config.mcpTools());
+        try std.testing.expectEqual(false, config.mode.mcp.list_tools);
+    }
+    {
+        const argv = [_][*:0]const u8{ "lightpanda", "mcp", "--tools", "goto,tree" };
+        const config = try parseArgs(arena.allocator(), .{ .vector = &argv });
+        try std.testing.expectEqual(try lp.mcp.tools.parseEnabled("tree,goto"), config.mcpTools());
+    }
+    {
+        const argv = [_][*:0]const u8{ "lightpanda", "mcp", "--tools", "goto", "--tools", "tree,goto" };
+        const config = try parseArgs(arena.allocator(), .{ .vector = &argv });
+        try std.testing.expectEqual(try lp.mcp.tools.parseEnabled("goto,tree"), config.mcpTools());
+    }
+    {
+        log.expectLog(&.{.app});
+        const argv = [_][*:0]const u8{ "lightpanda", "mcp", "--tools", "goto,markdwon" };
+        try std.testing.expectError(error.InvalidArgument, parseArgs(arena.allocator(), .{ .vector = &argv }));
+    }
+    {
+        const argv = [_][*:0]const u8{ "lightpanda", "mcp", "--list-tools" };
+        const config = try parseArgs(arena.allocator(), .{ .vector = &argv });
+        try std.testing.expectEqual(true, config.mode.mcp.list_tools);
+    }
+    {
+        log.expectLog(&.{.app});
+        const argv = [_][*:0]const u8{ "lightpanda", "mcp", "--tools" };
+        try std.testing.expectError(error.MissingArgument, parseArgs(arena.allocator(), .{ .vector = &argv }));
     }
 }
 

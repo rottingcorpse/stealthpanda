@@ -110,8 +110,11 @@ const HtmlElement = @This();
 
 pub const Proto = Element;
 
+// At 1 byte, we fit in the Element's padding, where a chain slot of our own
+// costs most html elements 8 bytes.
+pub const embedded_in_proto = "_html";
+
 _type: Type,
-_proto_canary: if (lp.IS_DEBUG) *Element else void = undefined,
 
 // Special constructor for custom elements (autonomous, `extends HTMLElement`).
 // Two paths:
@@ -829,7 +832,7 @@ fn collectInnerText(self: *HtmlElement, state: *InnerTextState) std.Io.Writer.Er
             .cdata => {
                 const c = child.subtype(Node.CData);
                 switch (c._type) {
-                    .text => {
+                    .text, .cdata_section => {
                         if (child_filter != .none or text_hidden or closed_details) {
                             // Text directly inside <select>/<optgroup> or a closed
                             // <details> is skipped, as is visibility:hidden text
@@ -840,7 +843,7 @@ fn collectInnerText(self: *HtmlElement, state: *InnerTextState) std.Io.Writer.Er
                         }
                         try writeText(c, state);
                     },
-                    .comment, .cdata_section, .processing_instruction => {},
+                    .comment, .processing_instruction => {},
                 }
             },
             else => {},

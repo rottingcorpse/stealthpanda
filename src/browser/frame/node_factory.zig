@@ -1257,7 +1257,7 @@ fn createHtmlElementT(document: *const Node.Document, comptime E: type, namespac
     const html_element_ptr = try frame._factory.htmlElement(document, html_element);
     const element = html_element_ptr.asElement();
     element._namespace = namespace;
-    element._attributes.normalize = namespace == .html;
+    element._attributes._bits.normalize = namespace == .html;
     try populateElementAttributes(frame, element, attribute_iterator);
 
     // Check for customized built-in element via "is" attribute. A document
@@ -1286,7 +1286,9 @@ fn createHtmlMediaElementT(document: *const Node.Document, comptime E: type, nam
     const element = media_element.asElement();
     element._namespace = namespace;
     try populateElementAttributes(frame, element, attribute_iterator);
-    return element.asNode();
+    const node = element.asNode();
+    try Element.Html.Media.Build.created(node, frame);
+    return node;
 }
 
 fn createSvgElementT(document: *const Node.Document, comptime E: type, tag_name: []const u8, attribute_iterator: anytype, svg_element: E) !*Node {
@@ -1297,7 +1299,7 @@ fn createSvgElementT(document: *const Node.Document, comptime E: type, tag_name:
 
 fn initSvgElement(frame: *Frame, element: *Element, attribute_iterator: anytype) !*Node {
     element._namespace = .svg;
-    element._attributes.normalize = false;
+    element._attributes._bits.normalize = false;
     try populateElementAttributes(frame, element, attribute_iterator);
     return element.asNode();
 }

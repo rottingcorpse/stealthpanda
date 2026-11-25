@@ -25,7 +25,6 @@ const Frame = @import("../Frame.zig");
 const layout = @import("../layout.zig");
 const Factory = @import("../Factory.zig");
 const StyleManager = @import("../StyleManager.zig");
-const text_measure = @import("../text_measure.zig");
 const user_input = @import("../frame/user_input.zig");
 // STEALTHPANDA: identity switch for the stood-down (internal test) geometry.
 const stealth_identity = @import("../../stealth/identity.zig");
@@ -175,6 +174,10 @@ _namespace: Namespace = .html,
 // memory the walk already touches. Fits in existing struct padding.
 _flags: Flags = .{},
 _attributes: Attribute.List = .{},
+// Only valid when _type == .html (see Html.embedded_in_proto).
+_html: Html = undefined,
+// The element's index into the StyleManager records, 0 until claimed
+_style_slot: u32 = 0,
 // In debug, set so that we can check that we have a proper contiguous block
 // of memory for the entire chain (and thus, simple pointer arithmetics will
 // work to resolve the proto).
@@ -1676,14 +1679,15 @@ pub fn getElementAxis(self: *Element, frame: *Frame, comptime axis: Axis) Axis.S
 
     // Root containers span the document, see Document.extent.
     if (root) {
+        const doc = self.asNode().ownerDocument(frame) orelse return .{ .value = 0.0 };
         return .{ .value = switch (axis) {
-            .width => 1920.0,
-            .height => if (self.asNode().ownerDocument(frame)) |doc| doc.extent().height else 0.0,
+            .width => @floatFromInt(frame.page.getViewport().width),
+            .height => if (tag == .body) doc.bodyHeight(self) else doc.extent().height,
         } };
     }
 
     // Presentational attributes lose to CSS sizes.
-    if (tag == .img or tag == .iframe) {
+    if (tag == .img or tag == .iframe or tag == .canvas or tag == .video) {
         if (self.getAttributeSafe(comptime .wrap(@tagName(axis)))) |attr| {
             if (std.fmt.parseFloat(f64, attr)) |parsed| {
                 return .{ .value = parsed, .explicit = true };
@@ -1691,9 +1695,9 @@ pub fn getElementAxis(self: *Element, frame: *Frame, comptime axis: Axis) Axis.S
         }
     }
 
-    // An iframe without a size is 300x150, like any replaced element without
-    // an intrinsic size. Its content is hit-tested inside this box.
-    if (tag == .iframe) {
+    // Replaced elements without an intrinsic size are 300x150. An iframe's
+    // content is hit-tested inside this box.
+    if (tag == .iframe or tag == .canvas or tag == .video) {
         return .{ .value = switch (axis) {
             .width => 300.0,
             .height => 150.0,
@@ -1770,26 +1774,25 @@ fn viewportAxis(self: *Element, frame: *Frame, comptime axis: Axis) ?f64 {
 
 // Caller must have made sure self is visible.
 pub fn boxAxis(self: *Element, frame: *Frame, comptime axis: Axis) f64 {
-    if (axis == .width) {
-        const owner = self.ownerFrame(frame) orelse return self.getElementAxis(frame, .width).value;
-        return layout.boxWidth(self, owner);
-    }
-
-    const own = self.getElementAxis(frame, axis);
-    if (own.explicit) {
-        // an explicitly set value always wins
-        return own.value;
-    }
-
-    if (self.isRootContainer()) {
-        // html/body return their set value regardless of children.
-        return own.value;
-    }
-    return @max(own.value, self.contentAxis(frame, axis));
+    const owner = self.ownerFrame(frame) orelse return self.getElementAxis(frame, axis).value;
+    return switch (axis) {
+        .width => layout.boxWidth(self, owner),
+        .height => layout.boxHeight(self, owner),
+    };
 }
 
-pub fn getBoundingClientRect(self: *Element, frame: *Frame) !*DOMRect {
-    return DOMRect.create(self.boundingClientRectValues(frame), frame._factory);
+// The used width or height, as getComputedStyle reports it: the content box's
+// unless box-sizing says otherwise. Caller must have made sure self is visible.
+pub fn computedAxis(self: *Element, frame: *Frame, comptime axis: Axis) f64 {
+    const owner = self.ownerFrame(frame) orelse return self.getElementAxis(frame, axis).value;
+    return layout.declaredBoxSize(self, axis, owner);
+}
+
+/// The box's top-left in document coordinates, as every API reporting it
+/// reads it (one sum, so they agree to the bit).
+fn documentOrigin(self: *Element, frame: *Frame) layout.Origin {
+    const owner = self.ownerFrame(frame) orelse return .{};
+    return layout.boxOrigin(self, owner, frame);
 }
 
 // Plain rect values, no JS-backed allocation: the internal fast path shared by
@@ -1817,19 +1820,11 @@ pub fn boundingClientRectValuesForVisible(self: *Element, frame: *Frame) DOMRect
 // position by the owning window's scroll position.
 pub fn clientOrigin(self: *Element, frame: *Frame) struct { x: f64, y: f64 } {
     const window = (self.ownerFrame(frame) orelse frame).window;
+    const origin = self.documentOrigin(frame);
     return .{
-        .x = self.horizontalPosition(frame) - @as(f64, @floatFromInt(window.getScrollX())),
-        .y = calculateDocumentPosition(self.asNode(), frame) - @as(f64, @floatFromInt(window.getScrollY())),
+        .x = origin.x - @as(f64, @floatFromInt(window.getScrollX())),
+        .y = origin.y - @as(f64, @floatFromInt(window.getScrollY())),
     };
-}
-
-pub fn getClientRects(self: *Element, frame: *Frame) ![]*DOMRect {
-    if (!self.isVisible(frame)) {
-        return &.{};
-    }
-    const rects = try frame.local_arena.alloc(*DOMRect, 1);
-    rects[0] = try DOMRect.create(self.boundingClientRectValuesForVisible(frame), frame._factory);
-    return rects;
 }
 
 // Scroll events fire in the element's own frame — not the caller's, which
@@ -1907,7 +1902,9 @@ pub fn getScrollHeight(self: *Element, frame: *Frame) f64 {
         return self.rootScrollSize(frame, .height) orelse height;
     }
 
-    return @max(height, self.contentAxis(frame, .height));
+    const owner = self.ownerFrame(frame) orelse return height;
+    // The box's height, not the declared one: min-height and max-height apply
+    return @max(layout.boxHeight(self, owner), layout.contentHeight(self, owner));
 }
 
 pub fn getScrollWidth(self: *Element, frame: *Frame) f64 {
@@ -1929,7 +1926,12 @@ pub fn getScrollWidth(self: *Element, frame: *Frame) f64 {
 /// without an explicit size the client and content measurements collapse onto
 /// the same sum. html and body scroll the viewport, clamped by Window.
 fn scrollExtent(self: *Element, frame: *Frame, comptime axis: Axis) ?f64 {
-    if (self.isRootContainer() or !self.getElementAxis(frame, axis).explicit) {
+    if (self.isRootContainer()) {
+        return null;
+    }
+
+    if (axis == .width and self.getElementAxis(frame, axis).explicit == false) {
+        // auto width isn't a limit
         return null;
     }
     const client = self.clientAxis(frame, axis);
@@ -1941,64 +1943,6 @@ fn scrollExtent(self: *Element, frame: *Frame, comptime axis: Axis) ?f64 {
         return null;
     }
     return content - client;
-}
-
-// One axis of the direct child elements' size: laid end to end on a single
-// row for the width, stacked for the height.
-//
-// The dummy layout engine has no line-breaking, and an element only overflows
-// horizontally when its children don't wrap (white-space:nowrap, a flex row, an
-// inline-block strip), so the single-row assumption covers the case that
-// matters. We don't detect the layout mode to do better: the cascade resolves
-// too few properties to lay out lines.
-//
-// Only direct children are measured, never the whole subtree. This runs on
-// every size read, and recursing would make an element's cost O(subtree)
-// rather than O(fan-out). It also keeps an ancestor from growing in lockstep
-// with its descendants, so "append until the track outgrows its shell" still
-// crosses the threshold.
-//
-// Growing with the child count is the point: JS that appends content until
-// `scrollWidth` passes a threshold (the infinite-marquee idiom) never
-// terminates when the metric ignores what it just inserted.
-//
-// Text children add height only under an explicit width to wrap at.
-// Otherwise almost every element with text would report overflow.
-pub fn contentAxis(self: *Element, frame: *Frame, comptime axis: Axis) f64 {
-    var total: f64 = 0;
-    const owner = self.ownerFrame(frame) orelse return 0;
-    const style_manager = &owner._style_manager;
-
-    var wrap: ?text_measure.LineWrap = null;
-    if (axis == .height) {
-        const width = self.getElementAxis(frame, .width);
-        if (width.explicit) {
-            wrap = .{
-                .line_width = width.value,
-                .font_size = style_manager.computedFontSize(self),
-                .white_space = style_manager.whiteSpace(self),
-            };
-        }
-    }
-
-    var children: TreeWalker.FlatChildren = .init(self.asNode(), .{ .frame = frame });
-    while (children.next()) |node| {
-        if (node.is(Element)) |el| {
-            if (!style_manager.hasDisplayNone(el)) {
-                total += el.getElementAxis(frame, axis).value;
-            }
-        } else if (wrap) |*w| {
-            if (node.is(Node.CData.Text)) |text| {
-                w.add(text.ownData());
-            }
-        }
-    }
-
-    if (wrap) |w| {
-        // Whole pixels, like scroll offsets
-        total += @ceil(w.height());
-    }
-    return total;
 }
 
 // Unlike clientHeight, the root's offsetHeight is the document height.
@@ -2020,14 +1964,14 @@ pub fn getOffsetTop(self: *Element, frame: *Frame) f64 {
     if (!self.isVisible(frame)) {
         return 0.0;
     }
-    return calculateDocumentPosition(self.asNode(), frame);
+    return self.documentOrigin(frame).y;
 }
 
 pub fn getOffsetLeft(self: *Element, frame: *Frame) f64 {
     if (!self.isVisible(frame)) {
         return 0.0;
     }
-    return self.horizontalPosition(frame);
+    return self.documentOrigin(frame).x;
 }
 
 pub fn getOffsetParent(self: *Element, frame: *Frame) ?*Element {
@@ -2079,61 +2023,6 @@ pub fn getClientLeft(_: *Element) f64 {
     return 0.0;
 }
 
-// Calculates document position by counting all nodes that appear before this one
-// in tree order, but only traversing the "left side" of the tree.
-//
-// This walks up from the target node to the root, and at each level counts:
-// 1. All previous siblings and their descendants
-// 2. The parent itself
-//
-// Example:
-//   <body>              → y=0
-//     <h1>Text</h1>     → y=1    (body=1)
-//     <h2>              → y=2    (body=1 + h1=1)
-//       <a>Link1</a>    → y=3    (body=1 + h1=1 + h2=1)
-//     </h2>
-//     <p>Text</p>       → y=5    (body=1 + h1=1 + h2=2)
-//     <h2>              → y=6    (body=1 + h1=1 + h2=2 + p=1)
-//       <a>Link2</a>    → y=7    (body=1 + h1=1 + h2=2 + p=1 + h2=1)
-//     </h2>
-//   </body>
-//
-// Trade-offs:
-// - O(depth × siblings × subtree_height) - only left-side traversal
-// - Linear scaling: 5px per node
-// - Perfect document order, guaranteed unique positions
-// - Compact coordinates (1000 nodes ≈ 5,000px)
-fn calculateDocumentPosition(node: *Node, frame: *const Frame) f64 {
-    var position: f64 = 0.0;
-    var current = node;
-
-    // Walk up to root, counting preceding nodes
-    while (current.flatParent(frame)) |parent| {
-        // Count all previous siblings and their descendants
-        var siblings: TreeWalker.FlatChildren = .init(parent, .{ .frame = frame });
-        while (siblings.next()) |s| {
-            if (s == current) break;
-            position += countSubtreeNodes(s, frame);
-        }
-
-        // Count the parent itself
-        position += 1.0;
-        current = parent;
-    }
-
-    return position * 5.0; // 5px per node
-}
-
-// Counts total nodes in a flat-tree subtree (node + all descendants)
-fn countSubtreeNodes(node: *Node, frame: *const Frame) f64 {
-    var count: f64 = 0;
-    var walker: TreeWalker.Flat = .init(node, .{ .frame = frame });
-    while (walker.next()) |_| {
-        count += 1;
-    }
-    return count;
-}
-
 // An element sits to the right of the visible element siblings before it on
 // its line. A block-level box takes a line of its own at its parent's left
 // edge, as it fills the parent's width (layout.boxWidth); only a flex row's
@@ -2145,48 +2034,213 @@ pub fn horizontalPosition(self: *Element, frame: *Frame) f64 {
     var x: f64 = 0.0;
     var current = self.asNode();
     const owner = self.ownerFrame(frame) orelse return 0;
-    const style_manager = &owner._style_manager;
 
-    if (self.inlineStyle(frame)) |style| {
-        x += CSS.parseTranslateX(style.asCSSStyleDeclaration().getKnownPropertyValue(.transform, frame));
-    }
-
-    while (current.flatParent(frame)) |parent| {
-        if (parent.is(Element)) |el| {
-            if (el.inlineStyle(frame)) |style| {
-                x += CSS.parseTranslateX(style.asCSSStyleDeclaration().getKnownPropertyValue(.transform, frame));
+    while (true) {
+        if (current.is(Element)) |el| {
+            x += el.translateX(frame);
+            // Placed against its containing block, not its line (see
+            // layout.boxTop)
+            if (layout.Anchor.horizontal(el, owner)) |anchor| {
+                x += anchor.offset;
+                current = (anchor.base orelse return x).asNode();
+                continue;
+            }
+            x += layout.relativeShift(el, .horizontal, owner) + layout.marginOn(el, .left, owner);
+        }
+        const parent = current.flatParent(frame) orelse return x;
+        if (current.is(Element)) |el| {
+            if (parent.is(Element)) |parent_el| {
+                x += layout.contentStart(parent_el, .width, owner);
+            }
+            const alongside = owner._style_manager.alongside(el);
+            if (alongside == .grid) {
+                x += layout.gridItemLeft(el, parent.as(Element), owner);
+            } else if (LineCursor.Mode.from(alongside)) |mode| {
+                if (el == self) {
+                    // Its own line is the one a caller reads child after
+                    // child; an ancestor's would take the one slot from it
+                    x += LineCursor.resumed(parent, mode, current, owner, frame);
+                } else {
+                    var cursor: LineCursor = .init(parent, mode, frame);
+                    x += cursor.offsetOf(current, owner);
+                }
             }
         }
-        x += lineOffset(current, parent, style_manager, frame);
         current = parent;
     }
-
-    return x;
 }
 
-fn lineOffset(node: *Node, parent: *Node, style_manager: *StyleManager, frame: *Frame) f64 {
-    const el = node.is(Element) orelse return 0;
-    const in_row = style_manager.isFlexRowItem(el);
-    if (in_row == false and style_manager.isBlockLevel(el)) {
-        return 0;
+/// An inline style's transform: translateX
+pub fn translateX(self: *Element, frame: *Frame) f64 {
+    const style = self.inlineStyle(frame) orelse return 0;
+    return CSS.parseTranslateX(style.asCSSStyleDeclaration().getKnownPropertyValue(.transform, frame));
+}
+
+/// How far a parent's children sit from its left edge, one after the other:
+/// asked in document order, each sibling is measured once (a hit test asks
+/// for many children of one parent).
+pub const LineCursor = struct {
+    mode: Mode,
+    next: ?*Node,
+    frame: *Frame,
+    x: f64 = 0,
+    // Text before the box, unwrapped: on its line, or in a row the
+    // anonymous item a run of it makes.
+    text: ?layout.LineText(.full) = null,
+    // A flex row's free space, read at the first offset; null for none
+    space: ??layout.RowSpace = null,
+    // A row's gap between its items, read at the first offsetOf
+    gap: ?f64 = null,
+    // In a row: the items before `next`, and, with space to place, their
+    // auto margins
+    items: f64 = 0,
+    autos: f64 = 0,
+
+    pub const Mode = enum {
+        // a flex row's item, a table cell: beside every sibling before it
+        row,
+        // an inline-level box: after the boxes and text on its line
+        line,
+
+        /// Null for a block-level box, on a line of its own at its parent's
+        /// left edge, and for a grid item, which its grid places.
+        pub fn from(alongside: StyleManager.Alongside) ?Mode {
+            return switch (alongside) {
+                .row => .row,
+                .line => .line,
+                .block, .grid => null,
+            };
+        }
+    };
+
+    pub fn init(parent: *Node, mode: Mode, frame: *Frame) LineCursor {
+        var self: LineCursor = .{ .mode = mode, .next = parent.flatFirstChild(frame), .frame = frame };
+        if (parent.is(Element)) |p| {
+            self.text = .{ .parent = p };
+        }
+        return self;
     }
 
-    var x: f64 = 0.0;
-    var siblings: TreeWalker.FlatChildren = .init(parent, .{ .frame = frame });
-    while (siblings.next()) |s| {
-        if (s == node) break;
-        const sibling = s.is(Element) orelse continue;
-        if (style_manager.hasDisplayNone(sibling)) {
-            continue;
+    /// offsetOf, going on from the last read of this line when `node` is a
+    /// little further along it (see StyleManager.LineResume).
+    pub fn resumed(parent: *Node, mode: Mode, node: *Node, owner: *Frame, frame: *Frame) f64 {
+        const style_manager = &owner._style_manager;
+        if (style_manager.lineResume(parent)) |saved| {
+            if (saved.mode == mode and saved.reaches(node, frame)) {
+                saved.frame = frame;
+                return saved.offsetOf(node, owner);
+            }
         }
-        if (in_row == false and style_manager.isBlockLevel(sibling)) {
-            x = 0;
-            continue;
-        }
-        x += sibling.getElementAxis(frame, .width).value;
+        var cursor: LineCursor = .init(parent, mode, frame);
+        const x = cursor.offsetOf(node, owner);
+        style_manager.setLineResume(parent, cursor);
+        return x;
     }
-    return x;
-}
+
+    // Whether `node` is among the next few siblings. Bounded, so a read
+    // behind the cursor (children read last to first) costs little more
+    // than the walk from the first child it then takes.
+    fn reaches(self: *const LineCursor, node: *Node, frame: *Frame) bool {
+        var next = self.next;
+        for (0..64) |_| {
+            const sibling = next orelse return false;
+            if (sibling == node) {
+                return true;
+            }
+            next = sibling.flatNextSibling(frame);
+        }
+        return false;
+    }
+
+    /// `node` is a child of the parent, at or after the last one asked for.
+    pub fn offsetOf(self: *LineCursor, node: *Node, owner: *Frame) f64 {
+        const style_manager = &owner._style_manager;
+        const space: ?layout.RowSpace = self.space orelse blk: {
+            const space = if (self.mode == .row and self.text != null) layout.rowSpace(self.text.?.parent, owner) else null;
+            self.space = space;
+            break :blk space;
+        };
+        if (self.mode == .row and self.gap == null) {
+            self.gap = if (self.text) |t| style_manager.gap(t.parent, .width) else 0;
+        }
+        while (self.next) |s| : (self.next = s.flatNextSibling(self.frame)) {
+            if (s == node) break;
+            const sibling = s.is(Element) orelse {
+                if (self.text) |*t| {
+                    if (s.is(Node.CData.Text)) |data| {
+                        t.add(data.ownData(), owner);
+                    }
+                }
+                continue;
+            };
+            switch (style_manager.flowRole(sibling)) {
+                .none, .out_of_flow => continue,
+                .block => if (self.mode == .line) {
+                    // A block ends the line
+                    self.x = 0;
+                    if (self.text) |*t| {
+                        _ = t.end();
+                    }
+                    continue;
+                },
+                .line => {},
+            }
+            if (comptime lp.IS_TEST) {
+                style_manager.line_steps += 1;
+            }
+            const width = layout.boxWidth(sibling, owner);
+            if (self.mode == .row) {
+                // The text since the last item is an item of its own
+                self.addTextItem();
+                if (space != null and space.?.auto != 0) {
+                    self.autos += @floatFromInt(style_manager.autoMargins(sibling));
+                }
+                if (width == 0 and style_manager.widthSizing(sibling) == .contents) {
+                    // No box, but its children are the row's items
+                    self.addItem(layout.contentsItemWidth(sibling, owner));
+                } else {
+                    self.addItem(width + layout.inlineMargins(sibling, owner));
+                }
+                continue;
+            }
+            self.x += width + layout.inlineMargins(sibling, owner);
+        }
+        if (self.mode == .row) {
+            self.addTextItem();
+            // The node goes a gap after the item before it
+            const x = if (self.items > 0) self.x + self.gap.? else self.x;
+            const placed = space orelse return x;
+            var autos = self.autos;
+            if (placed.auto != 0) {
+                if (node.is(Element)) |el| {
+                    const left = style_manager.margin(el, .left) == .auto and style_manager.takesMargins(el);
+                    autos += @floatFromInt(@intFromBool(left));
+                }
+            }
+            return x + placed.lead + placed.between * self.items + placed.auto * autos;
+        }
+        return self.x + if (self.text) |*t| t.widthBefore() else 0;
+    }
+
+    // A row's next item, a gap after the one before it
+    fn addItem(self: *LineCursor, width: f64) void {
+        if (self.items > 0) {
+            self.x += self.gap.?;
+        }
+        self.x += width;
+        self.items += 1;
+    }
+
+    // The text since the last item is an item of its own. Snapped to
+    // Chrome's 1/64px layout unit, like an element item; it's never shrunk.
+    fn addTextItem(self: *LineCursor) void {
+        const t = &(self.text orelse return);
+        const width = @round(t.end() * 64) / 64;
+        if (width > 0) {
+            self.addItem(width);
+        }
+    }
+};
 
 pub fn getElementsByTagName(self: *Element, tag_name: []const u8, frame: *Frame) !Node.GetElementsByTagNameResult {
     return self.asNode().getElementsByTagName(tag_name, frame);
@@ -2244,7 +2298,7 @@ pub fn clone(self: *Element, deep: bool, document: *const Node.Document, frame: 
 
 pub fn scrollIntoViewIfNeeded(self: *Element, center_if_needed: ?bool, frame: *Frame) void {
     _ = center_if_needed;
-    const y = calculateDocumentPosition(self.asNode(), frame);
+    const y = self.documentOrigin(frame).y;
     const scroll_y: f64 = @floatFromInt(frame.window.getScrollY());
     const viewport_height: f64 = @floatFromInt(frame.window.getInnerHeight(frame));
     if (y >= scroll_y and y < scroll_y + viewport_height) {
@@ -2260,9 +2314,8 @@ const ScrollIntoViewOpts = union {
 pub fn scrollIntoView(self: *Element, opts: ?ScrollIntoViewOpts, frame: *Frame) void {
     _ = opts;
     // Scroll the window so the element's top is brought into the viewport.
-    // Positions come from the faux-layout document position (top = preorder
-    // depth-scaled y), the same source getBoundingClientRect uses.
-    const y = calculateDocumentPosition(self.asNode(), frame);
+    // Same top as getBoundingClientRect.
+    const y = self.documentOrigin(frame).y;
     frame.window.scrollTo(.{ .x = 0 }, @trunc(@max(0, y)), frame) catch {};
 }
 
@@ -2977,8 +3030,21 @@ pub const JsApi = struct {
     pub const offsetWidth = bridge.accessor(Element.getOffsetWidth, null, .{});
     pub const offsetHeight = bridge.accessor(Element.getOffsetHeight, null, .{});
     pub const offsetParent = bridge.accessor(Element.getOffsetParent, null, .{});
-    pub const getClientRects = bridge.function(Element.getClientRects, .{});
-    pub const getBoundingClientRect = bridge.function(Element.getBoundingClientRect, .{});
+    pub const getClientRects = bridge.function(struct {
+        fn wrap(self: *Element, frame: *Frame) ![]js.NoIdentity(DOMRect) {
+            if (!self.isVisible(frame)) {
+                return &.{};
+            }
+            const rects = try frame.local_arena.alloc(js.NoIdentity(DOMRect), 1);
+            rects[0] = .wrap(try DOMRect.create(self.boundingClientRectValuesForVisible(frame), frame._factory));
+            return rects;
+        }
+    }.wrap, .{});
+    pub const getBoundingClientRect = bridge.function(struct {
+        fn wrap(self: *Element, frame: *Frame) !js.NoIdentity(DOMRect) {
+            return .wrap(try DOMRect.create(self.boundingClientRectValues(frame), frame._factory));
+        }
+    }.wrap, .{});
     pub const getElementsByTagName = bridge.function(Element.getElementsByTagName, .{});
     pub const getElementsByTagNameNS = bridge.function(Element.getElementsByTagNameNS, .{});
     pub const getElementsByClassName = bridge.function(Element.getElementsByClassName, .{});
@@ -3064,9 +3130,9 @@ test "Element: scroll extent" {
     try box.setScrollTop(-1, frame);
     try testing.expectEqual(0, box.getScrollTop(frame));
 
-    // A real browser clamps this one too, to the height of its text. contentAxis
-    // sums element children only, so we have no extent to clamp against and the
-    // offset stays unbounded.
+    // A real browser clamps this one too, to the height of its text. Without a
+    // declared width we don't measure text, so we have no extent to clamp
+    // against and the offset stays unbounded.
     try text.setScrollTop(9999, frame);
     try testing.expectEqual(9999, text.getScrollTop(frame));
 }
@@ -3098,5 +3164,5 @@ test "Element: div chain slot size" {
     // fit in existing padding. Debug is larger from the _proto_canary fields.
     const Div = @import("element/html/Div.zig");
     const slot = comptime Factory.chainOffsetOf(Div, Div) + @sizeOf(Div);
-    try testing.expectEqual(if (comptime lp.IS_DEBUG) 112 else 73, slot);
+    try testing.expectEqual(if (comptime lp.IS_DEBUG) 80 else 60, slot);
 }
