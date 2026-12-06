@@ -11,6 +11,15 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 - **minor** (1.x.0) — new features or widened browser-API surface
 - **major** (x.0.0) — breaking changes
 
+## 1.1.3 — 2026-12-06
+
+- Merged upstream/main (`9d543a733`, 2 commits: #4979 "deb: declare the
+  arm64 binary's glibc 2.38 requirement"). The Debian packaging workflow
+  now declares `libc6 (>= 2.35)` on amd64 and `libc6 (>= 2.38)` on arm64
+  via a `min_glibc` matrix variable; the fork's rebranded package
+  metadata (maintainer, homepage, description) is kept. No engine,
+  stealth, or build-code changes — packaging metadata only.
+
 ## 1.1.2 — 2026-12-06
 
 - The MCP/agent `extract` schema walker no longer crashes on a malformed
