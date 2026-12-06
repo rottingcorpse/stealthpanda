@@ -648,7 +648,8 @@ pub fn interactive(self: *const Config) bool {
 pub fn tlsVerifyHost(self: *const Config) bool {
     return switch (self.mode) {
         inline .serve, .fetch, .mcp, .agent => |opts| !opts.insecure_disable_tls_host_verification,
-        // `version --check` talks to the release endpoint; always verify.
+        // `version --check` contacted the release endpoint upstream; in
+        // this fork it makes no request, but verification stays on anyway.
         .version => true,
         else => unreachable,
     };

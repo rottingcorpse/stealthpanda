@@ -11,6 +11,14 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 - **minor** (1.x.0) — new features or widened browser-API surface
 - **major** (x.0.0) — breaking changes
 
+## 1.1.1 — 2026-12-06
+
+- `version --check` no longer phones home: the upstream update endpoint
+  (telemetry.lightpanda.io) is never contacted and no version information
+  leaves the machine; the command prints that update checks are disabled.
+  The flag itself stays so existing invocations keep working. Privacy
+  hardening; opt-in telemetry remains a separate, off-by-default system.
+
 ## 1.1.0 — 2026-12-06
 Product rebrand: the browser is now **StealthPanda**.
 - The binary is `stealthpanda` (was `lightpanda`). The build banner, CLI
