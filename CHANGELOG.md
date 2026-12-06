@@ -11,6 +11,17 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 - **minor** (1.x.0) — new features or widened browser-API surface
 - **major** (x.0.0) — breaking changes
 
+## 1.1.2 — 2026-12-06
+
+- The MCP/agent `extract` schema walker no longer crashes on a malformed
+  schema. Per spec and Chrome, `textContent` is `null` on Document and
+  Doctype nodes; the walker roots at `document`, so a schema entry missing
+  `fields`/`attr`/`selector` (e.g. a JSON-Schema-shaped object) reached
+  `document.textContent.trim()` and threw a raw TypeError. It now returns
+  null there, so the call ends in the walker's friendly "no schema selector
+  matched" error instead. Engine behavior is unchanged — the null getter is
+  spec-correct (verified against dom.spec.whatwg.org and MDN).
+
 ## 1.1.1 — 2026-12-06
 
 - `version --check` no longer phones home: the upstream update endpoint

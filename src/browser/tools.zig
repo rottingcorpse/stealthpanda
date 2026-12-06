@@ -910,11 +910,16 @@ const schema_walker_prefix =
     \\      }
     \\      return raw;
     \\    }
-    \\    return m.textContent.trim();
+    \\    // STEALTHPANDA: textContent is null on Document and Doctype nodes
+    \\    // (per spec and Chrome). The walker roots at document, so a schema
+    \\    // entry without fields/attr/selector lands here — return null so
+    \\    // the run ends in the friendly "no schema selector matched" error
+    \\    // below instead of a raw TypeError.
+    \\    return m.textContent === null ? null : m.textContent.trim();
     \\  }
     \\  function ext(el, v){
     \\    if (typeof v === 'string') {
-    \\      if (v === '') return el.textContent.trim();
+    \\      if (v === '') return el.textContent === null ? null : el.textContent.trim();
     \\      const m = el.querySelector(v);
     \\      return m ? m.textContent.trim() : null;
     \\    }
@@ -4173,4 +4178,24 @@ test "extract: no_data when every match holds nothing" {
         try std.testing.expect(!r.is_error);
         try std.testing.expectEqual(no_data, r.no_data);
     }
+}
+
+test "extract: a malformed schema ends in the friendly no-match error, not a TypeError" {
+    var registry: NodeRegistry = .init(std.testing.allocator);
+    defer registry.deinit();
+
+    var page = try testing.pageTest("mcp_actions.html", .{});
+    defer page.close();
+
+    const aa = testing.arena_allocator;
+    // A JSON-Schema-shaped entry has no fields/attr/selector, so the walker
+    // roots at document — whose textContent is null per spec and Chrome.
+    // The run must surface the "no schema selector matched" error, not
+    // crash on document.textContent.trim().
+    const args = try std.json.parseFromSliceLeaky(std.json.Value, aa,
+        \\{"schema":"{\"heading\":{\"type\":\"string\"}}"}
+    , .{});
+    const r = try call(aa, page.session, &registry, "extract", args, .{ .source = .user });
+    try std.testing.expect(r.is_error);
+    try std.testing.expect(std.mem.indexOf(u8, r.text, "no schema selector matched") != null);
 }
