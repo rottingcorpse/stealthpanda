@@ -425,6 +425,7 @@ pub const BrowserContext = struct {
         parent_id: ?[]const u8,
         target: *Target,
         inspector_session: js.Inspector.Session,
+        log_enabled: bool = false,
 
         /// V8 -> this session. Stamp OUR id on responses and events.
         pub fn onInspectorResponse(ctx: *anyopaque, _: u32, msg: []const u8) void {
@@ -977,6 +978,7 @@ pub const IsolatedWorld = struct {
             .call_arena = call_arena.allocator(),
             .local_arena = local_arena.allocator(),
             .debug_name = "IsolatedContext",
+            .main_world = frame.main_js,
         });
         errdefer browser.env.destroyContext(ctx);
         try ctx.setOrigin(frame.origin);

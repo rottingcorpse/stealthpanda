@@ -4,5 +4,5 @@
 # build.zig.zon dependency). Rerun the generator whenever build.zig.zon
 # changes.
 {
-  hash = "sha256-3nYBmQw/rvcRkXdnAmNIbVy7oxLivUjoXX9ZSUbwsV4=";
+  hash = "sha256-xm8XNiJbNBHyZmo1XZOwGCZsNrqSCgcx3mvY/u1YMTw=";
 }

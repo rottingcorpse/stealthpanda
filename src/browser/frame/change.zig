@@ -34,6 +34,7 @@ const StyleManager = @import("../StyleManager.zig");
 const Node = @import("../webapi/Node.zig");
 const CData = @import("../webapi/CData.zig");
 const Element = @import("../webapi/Element.zig");
+const ShadowRoot = @import("../webapi/ShadowRoot.zig");
 
 const String = lp.String;
 
@@ -52,6 +53,7 @@ pub fn attributeSet(element: *Element, name: String, old: ?String, new: String, 
 pub fn inertStyleSet(element: *Element, frame: *Frame) void {
     if (element.ownerFrame(frame)) |owner| {
         owner._style_manager.hitInputWritten();
+        cascadeReads(owner, comptime .wrap("style"), frame);
     }
     if (detachedHandled(element.asNode(), frame) == false) {
         layoutObserversChanged(frame);
@@ -70,6 +72,7 @@ fn attributeChanged(element: *Element, name: String, old: ?[]const u8, new: ?[]c
     const owner = element.ownerFrame(frame) orelse return;
     owner._style_manager.hitInputWritten();
     owner._style_manager.ancestorTokensChanged(element, name, old, new);
+    cascadeReads(owner, name, frame);
     if (owner._style_manager.readsAttribute(name.str()) == false) {
         // no selector reads it, and neither does the engine
         return;
@@ -99,7 +102,30 @@ pub fn childInserted(parent: *Node, child: *Node, frame: *Frame) void {
 }
 
 pub fn childRemoved(parent: *Node, child: *Node, previous_sibling: ?*Node, next_sibling: ?*Node, frame: *Frame) void {
+    hoverDetached(parent, child, frame);
     treeChanged(parent, child, previous_sibling, next_sibling, .removed, frame);
+}
+
+// The pointer is still over where the subtree was, so (like Chrome) its
+// ancestors stay :hover: the hover moves to `parent`. Chrome then hit tests
+// again at the next style update, we wait for the next pointer move. Only the
+// removed subtree's matches change, and treeChanged already drops them.
+fn hoverDetached(parent: *Node, child: *Node, frame: *Frame) void {
+    const page = frame.page;
+    const target = page.input_hover_target orelse return;
+    if (child.isHostIncludingInclusiveAncestorOf(target.asNode()) == false) {
+        return;
+    }
+    if (parent.is(Element)) |el| {
+        page.input_hover_target = el;
+    } else if (parent.is(ShadowRoot)) |shadow| {
+        page.input_hover_target = shadow.getHost();
+    } else {
+        // <html> itself: nothing in this document stays hovered, nor does
+        // the <iframe> holding it
+        page.input_hover_target = null;
+        hoverChanged(target, null, frame);
+    }
 }
 
 fn treeChanged(parent: *Node, child: *Node, previous: ?*Node, next: ?*Node, op: StyleManager.TreeChange, frame: *Frame) void {
@@ -133,6 +159,7 @@ fn treeChanged(parent: *Node, child: *Node, previous: ?*Node, next: ?*Node, op: 
 /// parser's root memo stays valid (an insertion never changes an existing
 /// node's root).
 pub fn parserInserted(parent: *Node, child: *Node, frame: *Frame) void {
+    frame.page.parser_inserts += 1;
     // The adoption agency moves elements the parser already inserted
     frame._style_manager.ancestorsMoved(child);
     // During a parse insert, only a fragment can be detached.
@@ -161,12 +188,12 @@ pub fn fragmentParsed(parent: *Node, frame: *Frame) void {
 }
 
 /// Text data can flip `:empty` but never a live collection, so only the style
-/// stamp moves. Not renderingChanged: the layout observers only react to
-/// connectivity, which a text edit can't change.
+/// stamp moves. Its box can grow or shrink, which only ResizeObserver reads.
 pub fn textChanged(cdata: *CData, old: String, frame: *Frame) void {
     _ = old;
     if (detachedHandled(cdata.asNode(), frame) == false) {
         styleChanged(frame);
+        observers.layoutChanged(frame, .resize);
     }
 }
 
@@ -211,11 +238,27 @@ fn joinsFormControls(element: *Element) bool {
     return custom.isFormAssociated();
 }
 
+pub fn hoverChanged(old: ?*Element, new: ?*Element, frame: *Frame) void {
+    if (!frame.page.hover_selector_observed) return;
+    if (old != null and new != null and old.?.ownerFrame(frame) == frame and new.?.ownerFrame(frame) == frame and
+        frame._style_manager.hoverChanged(old.?, new.?))
+    {
+        // getComputedStyle also caches declarations the layout manager never tracks.
+        frame.page.cascade_version += 1;
+        layoutObserversChanged(frame);
+        return;
+    }
+    renderingChanged(frame);
+}
+
 pub fn focusChanged(old: ?*Element, new: ?*Element, frame: *Frame) void {
     // Both are in the document whose active element moved
     const element = new orelse old orelse return;
     // A frameless document (DOMParser, XHR) has no styles
     const owner = element.ownerFrame(frame) orelse return;
+    // StyleManager only tracks this in the rules it tracks, so we have to
+    // invalidate the entire cascade cache for this.
+    frame.page.cascade_version += 1;
     if (owner._style_manager.focusChanged(old, new) == false) {
         styleChanged(frame);
     }
@@ -237,7 +280,7 @@ pub fn documentStateChanged(state: DocumentState, frame: *Frame) void {
 /// rebuilt. An observed size can change without any element changing.
 pub fn rulesChanged(frame: *Frame) void {
     styleChanged(frame);
-    observers.scheduleResizeDelivery(frame);
+    observers.scheduleResizeChecks(frame);
 }
 
 /// The host's children leave the flat tree until a slot takes them.
@@ -262,9 +305,17 @@ fn detachedHandled(node: *Node, frame: *Frame) bool {
     if (node.isConnected()) {
         return false;
     }
+    frame.page.cascade_version += 1;
     // A frameless document (DOMParser, XHR) has no StyleManager
     const owner = node.ownerFrame(frame) orelse return true;
     return owner._style_manager.detachedChanged(node);
+}
+
+// An attribute only getComputedStyle's cascade reads moves no other version.
+fn cascadeReads(owner: *Frame, name: String, frame: *Frame) void {
+    if (owner._style_manager.cascade.readsAttribute(name.str())) {
+        frame.page.cascade_version += 1;
+    }
 }
 
 // Whether the attribute write can impact a live collection (the thing that
@@ -299,8 +350,7 @@ fn renderingChanged(frame: *Frame) void {
 /// A change that can move a box without changing any selector match or
 /// cascaded value, like an inline transform: only the layout observers look.
 fn layoutObserversChanged(frame: *Frame) void {
-    observers.scheduleIntersectionChecks(frame);
-    observers.scheduleResizeChecks(frame);
+    observers.layoutChanged(frame, .all);
 }
 
 /// Stamps the cascade: any change that can alter a selector match or cascade

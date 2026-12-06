@@ -46,6 +46,7 @@ const Geolocation = @import("geolocation/Geolocation.zig");
 const ServiceWorkerContainer = @import("ServiceWorkerContainer.zig");
 const LockManager = @import("LockManager.zig");
 const Clipboard = @import("Clipboard.zig");
+const Window = @import("Window.zig");
 
 const Execution = js.Execution;
 const resource_load = Frame.resource_load;
@@ -302,7 +303,8 @@ fn getLocks(self: *Navigator, exec: *Execution) !*LockManager {
     if (self._locks) |l| {
         return l;
     }
-    const l = try exec._factory.create(LockManager{});
+    const window: *Window = @alignCast(@fieldParentPtr("_navigator", self));
+    const l = try exec._factory.create(LockManager{ ._exec = .{ .anchor = window._frame.anchor } });
     self._locks = l;
     return l;
 }

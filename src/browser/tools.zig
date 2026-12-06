@@ -410,6 +410,9 @@ pub const ToolResult = struct {
     no_data: bool = false,
     /// Set for the tools `Tool.reportsPageState` names.
     page_state: ?PageState = null,
+    /// The engine that answered a `search`, or the last one that failed: with
+    /// `.auto`, which keys are set doesn't say which one it was.
+    search_engine: ?[]const u8 = null,
     /// Set when a caller acts on an in-band failure's kind rather than only
     /// reporting its text. Implies `is_error`.
     failure: ?FailureKind = null,
@@ -420,6 +423,10 @@ pub const ToolResult = struct {
         /// The REPL falls back to a chat model for the tools that have a
         /// prompt form; every other caller just reports it.
         missing_api_key,
+        navigation_failed,
+        /// Page script threw or its promise rejected.
+        script,
+        action_refused,
     };
 
     fn invalidParams(text: []const u8) ToolResult {
@@ -485,7 +492,7 @@ pub const CallOpts = struct {
     /// Set by model-facing callers so `tree` can answer `delta`.
     tree_seen: ?*TreeSeen = null,
     /// The caller parses the result, so `getCookies` answers in JSON rather
-    /// than the text lines a model reads.
+    /// than the text lines a model reads, and `evaluate` its value as JSON.
     structured: bool = false,
     source: TelemetryTool.Source,
 };
@@ -707,7 +714,7 @@ fn callInner(
     var result = dispatch(arena, session, registry, tool, substituted, opts) catch |err| {
         if (err == error.NavigationFailed) {
             if (formatNavigationError(arena, session)) |text|
-                return .{ .text = text, .is_error = true };
+                return .{ .text = text, .is_error = true, .failure = .navigation_failed };
         }
         if (err == error.InvalidParams) {
             if (diagnoseArgTypes(arena, tool, normalized)) |msg|
@@ -803,7 +810,7 @@ fn dispatch(
         .selectOption => .{ .text = try execSelectOption(arena, session, registry, substituted) },
         .setChecked => .{ .text = try execSetChecked(arena, session, registry, substituted) },
         .findElement => execFindElement(arena, session, registry, substituted),
-        .evaluate => execEvaluate(arena, session, registry, substituted),
+        .evaluate => execEvaluate(arena, session, registry, substituted, if (opts.structured) .json else .text),
         .extract => execExtract(arena, session, registry, substituted),
         .classify => classify.exec(arena, session, registry, substituted),
         .acceptCookies => consent.exec(arena, session, registry, substituted),
@@ -835,7 +842,7 @@ pub fn evalScript(
 ) ToolError!ToolResult {
     const z = try arena.dupeSentinel(u8, script, 0);
     const page = try ensurePage(session, registry, null, null);
-    return runEval(arena, page, z, null, null);
+    return runEval(arena, page, z, null, null, .text);
 }
 
 /// Schema-driven extraction. The schema is parsed in Zig so a syntax error
@@ -854,7 +861,7 @@ pub fn extract(
 
     const script = try std.mem.concatWithSentinel(arena, u8, &.{ schema_walker_prefix, schema_json, schema_walker_suffix }, 0);
     const page = try ensurePage(session, registry, null, null);
-    var result = try runEval(arena, page, script, null, null);
+    var result = try runEval(arena, page, script, null, null, .text);
     // Checked here, on the full text: callers cap what they pass on.
     if (!result.is_error) result.no_data = isEmptyJson(arena, result.text);
     return result;
@@ -1070,6 +1077,8 @@ fn execMarkdown(arena: std.mem.Allocator, session: *lp.Session, registry: *NodeR
     const args = try parseArgsOrDefault(Params, arena, arguments);
     const timer: std.Io.Timestamp = .now(lp.io, .boot);
     const page = try ensurePage(session, registry, args.url, args.timeout);
+    // Resolved hrefs land in local_arena, and no JS call returns to reset it.
+    defer page.resetLocalArena();
 
     if (args.alternate) {
         // The alternate stands for the whole page, like `fetch --markdown-alternate`.
@@ -1136,6 +1145,7 @@ const HtmlParams = struct {
 fn execHtml(arena: std.mem.Allocator, session: *lp.Session, registry: *NodeRegistry, arguments: ?std.json.Value) ToolError![]const u8 {
     const args = try parseArgsOrDefault(HtmlParams, arena, arguments);
     const page = try ensurePage(session, registry, args.url, args.timeout);
+    defer page.resetLocalArena();
 
     const target = try resolveScope(session, registry, page, args.selector, args.backendNodeId);
     const state = lp.RenderTree.resolve(arena, target, args.strip, page) catch return ToolError.OutOfMemory;
@@ -1408,8 +1418,16 @@ const EvaluateParams = struct {
     save: ?[]const u8 = null,
 };
 
-fn execEvaluate(arena: std.mem.Allocator, session: *lp.Session, registry: *NodeRegistry, arguments: ?std.json.Value) ToolError!ToolResult {
-    return (try beginEvaluate(arena, session, registry, try parseArgs(EvaluateParams, arena, arguments), .wait)).done;
+/// How a script's value becomes result text.
+const ValueEncoding = enum {
+    /// Objects as JSON, anything else as its string form, undefined as "".
+    text,
+    /// Always JSON; undefined as null.
+    json,
+};
+
+fn execEvaluate(arena: std.mem.Allocator, session: *lp.Session, registry: *NodeRegistry, arguments: ?std.json.Value, encoding: ValueEncoding) ToolError!ToolResult {
+    return (try beginEvaluate(arena, session, registry, try parseArgs(EvaluateParams, arena, arguments), .wait, encoding)).done;
 }
 
 /// A page promise `startEvaluate` left pending, for `pollEvaluate`.
@@ -1439,7 +1457,7 @@ pub fn startEvaluate(
         .invalid => |result| return .{ .done = result },
         .ok => |args| args,
     };
-    return beginEvaluate(arena, session, registry, args, .hand_back);
+    return beginEvaluate(arena, session, registry, args, .hand_back, .text);
 }
 
 /// The result once the promise settled or its document went away, null while
@@ -1467,7 +1485,7 @@ pub fn pollEvaluate(
         var try_catch: lp.js.TryCatch = undefined;
         try_catch.init(&ls.local);
         defer try_catch.deinit();
-        break :blk try settledResult(arena, promise, &try_catch);
+        break :blk try settledResult(arena, promise, &try_catch, .text);
     };
     return try finishEvaluate(arena, session, registry, page, pending.save, result);
 }
@@ -1485,11 +1503,12 @@ fn beginEvaluate(
     registry: *NodeRegistry,
     args: EvaluateParams,
     on_pending: enum { wait, hand_back },
+    encoding: ValueEncoding,
 ) ToolError!StartedEvaluate {
     const page = try ensurePage(session, registry, args.url, args.timeout);
 
     const prelude = bridgePrelude(arena, &session.bridge_store) catch return ToolError.OutOfMemory;
-    _ = try runEval(arena, page, prelude, null, null);
+    _ = try runEval(arena, page, prelude, null, null, .text);
 
     // Block scope preserves a trailing expression's value and keeps top-level
     // `let`/`const` from leaking; top-level `await`/`return` need the async IIFE.
@@ -1505,7 +1524,7 @@ fn beginEvaluate(
     ) catch return ToolError.OutOfMemory;
 
     var promise: ?lp.js.Promise.Global = null;
-    const result = try runEval(arena, page, block_script, iife_script, if (on_pending == .hand_back) &promise else null);
+    const result = try runEval(arena, page, block_script, iife_script, if (on_pending == .hand_back) &promise else null, encoding);
     if (promise) |p| return .{ .pending = .{ .frame_id = page._frame_id, .loader_id = page._loader_id, .promise = p, .save = args.save } };
     return .{ .done = try finishEvaluate(arena, session, registry, page, args.save, result) };
 }
@@ -1525,7 +1544,7 @@ fn finishEvaluate(
     const app_allocator = session.browser.app.allocator;
 
     // Sync lp.* before any queued navigation tears down this JS context.
-    const postlude_result: ?ToolResult = runEval(arena, page, bridge_postlude, null, null) catch |err| switch (err) {
+    const postlude_result: ?ToolResult = runEval(arena, page, bridge_postlude, null, null, .text) catch |err| switch (err) {
         error.OutOfMemory => return ToolError.OutOfMemory,
         else => null,
     };
@@ -1715,10 +1734,10 @@ fn caughtMessage(arena: std.mem.Allocator, try_catch: *const lp.js.TryCatch, err
 /// Tools written for MCP return a `CallToolResult`; its text parts are the
 /// answer. Anything else prints like an evaluate result.
 fn pageToolResult(arena: std.mem.Allocator, value: lp.js.Value) !ToolResult {
-    if (!value.isObject() or value.isArray()) return .{ .text = try evalResultText(arena, value) };
+    if (!value.isObject() or value.isArray()) return .{ .text = try evalResultText(arena, value, .text) };
     const obj = value.toObject();
     const content = try obj.get("content");
-    if (!content.isArray()) return .{ .text = try evalResultText(arena, value) };
+    if (!content.isArray()) return .{ .text = try evalResultText(arena, value, .text) };
 
     var text: std.Io.Writer.Allocating = .init(arena);
     const parts = content.toArray();
@@ -1734,7 +1753,7 @@ fn pageToolResult(arena: std.mem.Allocator, value: lp.js.Value) !ToolResult {
     // structured part, or failing that the object itself.
     if (text.written().len == 0) {
         const structured = try obj.get("structuredContent");
-        return .{ .text = try evalResultText(arena, if (structured.isObject()) structured else value) };
+        return .{ .text = try evalResultText(arena, if (structured.isObject()) structured else value, .text) };
     }
     return .{ .text = text.written(), .is_error = (try obj.get("isError")).isTrue() };
 }
@@ -1749,6 +1768,7 @@ fn runEval(
     script: [:0]const u8,
     fallback: ?[:0]const u8,
     pending_out: ?*?lp.js.Promise.Global,
+    encoding: ValueEncoding,
 ) ToolError!ToolResult {
     var ls: lp.js.Local.Scope = undefined;
     page.js.localScope(&ls);
@@ -1759,8 +1779,8 @@ fn runEval(
     defer try_catch.deinit();
 
     const js_result = ls.local.compileAndRun(script, null) catch |err| {
-        if (err == error.CompilationError) if (fallback) |fb| return runEval(arena, page, fb, null, pending_out);
-        return .{ .text = try formatJsError(arena, &try_catch, err), .is_error = true };
+        if (err == error.CompilationError) if (fallback) |fb| return runEval(arena, page, fb, null, pending_out, encoding);
+        return .{ .text = try formatJsError(arena, &try_catch, err), .is_error = true, .failure = .script };
     };
 
     if (js_result.isPromise()) {
@@ -1771,26 +1791,26 @@ fn runEval(
             return .{ .text = "" };
         };
         if (waitForPromise(page, promise)) |failed| return failed;
-        return settledResult(arena, promise, &try_catch);
+        return settledResult(arena, promise, &try_catch, encoding);
     }
 
-    const text = evalResultText(arena, js_result) catch |err| switch (err) {
+    const text = evalResultText(arena, js_result, encoding) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
-        else => return .{ .text = try formatJsError(arena, &try_catch, err), .is_error = true },
+        else => return .{ .text = try formatJsError(arena, &try_catch, err), .is_error = true, .failure = .script },
     };
     return .{ .text = text };
 }
 
-fn settledResult(arena: std.mem.Allocator, promise: lp.js.Promise, try_catch: *lp.js.TryCatch) error{OutOfMemory}!ToolResult {
+fn settledResult(arena: std.mem.Allocator, promise: lp.js.Promise, try_catch: *lp.js.TryCatch, encoding: ValueEncoding) error{OutOfMemory}!ToolResult {
     const settled = promise.result();
     const rejected = promise.state() == .rejected;
     // No-return async IIFE → undefined → silence, so pipes stay clean.
-    if (!rejected and settled.isUndefined()) return .{ .text = "" };
-    const text = (if (rejected) settled.toStringSliceWithAlloc(arena) else evalResultText(arena, settled)) catch |err| switch (err) {
+    if (!rejected and settled.isUndefined()) return .{ .text = if (encoding == .json) "null" else "" };
+    const text = (if (rejected) settled.toStringSliceWithAlloc(arena) else evalResultText(arena, settled, encoding)) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
-        else => return .{ .text = try formatJsError(arena, try_catch, err), .is_error = true },
+        else => return .{ .text = try formatJsError(arena, try_catch, err), .is_error = true, .failure = .script },
     };
-    return .{ .text = text, .is_error = rejected };
+    return .{ .text = text, .is_error = rejected, .failure = if (rejected) .script else null };
 }
 
 /// Runs `page` until `promise` settles. Returns the error result when it
@@ -1815,7 +1835,8 @@ fn waitForPromise(page: *lp.Frame, promise: lp.js.Promise) ?ToolResult {
 
 /// Objects/arrays serialize as JSON so `return obj` prints data, not
 /// `[object Object]`; errors and primitives keep their string form.
-fn evalResultText(arena: std.mem.Allocator, value: lp.js.Value) ![]const u8 {
+fn evalResultText(arena: std.mem.Allocator, value: lp.js.Value, encoding: ValueEncoding) ![]const u8 {
+    if (encoding == .json) return try value.toJson(arena) orelse "null";
     if (value.isObject() and !value.isFunction() and !value.isNativeError()) {
         return try value.toJson(arena) orelse "undefined";
     }
@@ -2035,7 +2056,7 @@ pub fn settleAction(session: *lp.Session, registry: *NodeRegistry, scope: Action
     // Skipped after a navigation: the new page's timers would hold the watch
     // for its full budget, and the old page's pending popup died with it.
     if (scope.await_late_popup and page == before and page.page.popups.items.len == scope.popups) {
-        watchPopups(session, scope.popups, .done, late_popup_budget_ms) catch |err| switch (err) {
+        watchLatePopup(session, scope.popups) catch |err| switch (err) {
             // A cancel must not come out as a plain "Clicked".
             error.Cancelled => return ToolError.Cancelled,
             // Best effort: any other tick error just ends the watch.
@@ -2080,6 +2101,40 @@ fn drainNavigation(session: *lp.Session, registry: *NodeRegistry, before: ?*lp.F
 // Handlers that fetch or set a timer before `window.open`. A quiet page pays
 // nothing; a busy one pays at most this.
 const late_popup_budget_ms = 1000;
+
+/// Watch for a window the action opens late. Ends once one opens, or once
+/// nothing could still open one inside the budget: an unrelated timer due
+/// after the deadline must not hold the watch for its full length.
+fn watchLatePopup(session: *lp.Session, popups_before: usize) !void {
+    const frame = session.currentFrame() orelse return;
+    const Watch = struct {
+        session: *lp.Session,
+        frame_id: u32,
+        popups_before: usize,
+        deadline: u64,
+
+        pub fn met(self: @This()) !bool {
+            const page = self.session.pendingOrLivePage(self.frame_id) orelse return true;
+            if (page.popups.items.len > self.popups_before) return true;
+            const browser = self.session.browser;
+            if (!browser.http_client.activity().idle()) return false;
+            if (browser.foreground_task_posted.load(.acquire)) return false;
+            const next_ms = browser.msToNextBlockingTask() orelse return true;
+            return lp.datetime.milliTimestamp(.boot) + next_ms >= self.deadline;
+        }
+    };
+    const watch: Watch = .{
+        .session = session,
+        .frame_id = frame.page.frame._frame_id,
+        .popups_before = popups_before,
+        .deadline = lp.datetime.milliTimestamp(.boot) + late_popup_budget_ms,
+    };
+    var runner = session.runner(.{});
+    runner.waitUntil(watch.frame_id, late_popup_budget_ms, watch) catch |err| switch (err) {
+        error.Timeout => {},
+        else => return err,
+    };
+}
 
 /// Wait for `until`, ending early once the page opens a window. The runner
 /// re-resolves the page each tick, so a navigation mid-wait can't leave it
@@ -2158,6 +2213,7 @@ fn execFill(arena: std.mem.Allocator, session: *lp.Session, registry: *NodeRegis
             return .{
                 .text = "the page or the URL its form posts to is not https; refusing to fill a password into it",
                 .is_error = true,
+                .failure = .action_refused,
             };
         }
     }
@@ -2947,6 +3003,32 @@ test "click: waits for the CSS animation it starts" {
     // evaluate does not wait for timers, so this reads the state the click left
     const r = try call(aa, page.session, &registry, "evaluate", try std.json.parseFromSliceLeaky(std.json.Value, aa, "{\"script\":\"String(window.grown)\"}", .{}), .{ .source = .user });
     try std.testing.expect(std.mem.find(u8, r.text, "true") != null);
+}
+
+test "evaluate: structured answers with the value as JSON" {
+    var registry: NodeRegistry = .init(std.testing.allocator);
+    defer registry.deinit();
+
+    var page = try testing.pageTest("mcp_actions.html", .{});
+    defer page.close();
+
+    const aa = testing.arena_allocator;
+    const cases = [_]struct { script: []const u8, text: []const u8, json: []const u8 }{
+        .{ .script = "'42'", .text = "42", .json = "\"42\"" },
+        .{ .script = "42", .text = "42", .json = "42" },
+        .{ .script = "({a: [1, null]})", .text = "{\"a\":[1,null]}", .json = "{\"a\":[1,null]}" },
+        .{ .script = "undefined", .text = "undefined", .json = "null" },
+        .{ .script = "await Promise.resolve()", .text = "", .json = "null" },
+        .{ .script = "return await Promise.resolve('x')", .text = "x", .json = "\"x\"" },
+    };
+    for (cases) |case| {
+        var args: std.json.ObjectMap = .empty;
+        try args.put(aa, "script", .{ .string = case.script });
+        const text = try call(aa, page.session, &registry, "evaluate", .{ .object = args }, .{ .source = .user });
+        try std.testing.expectEqualStrings(case.text, text.text);
+        const json = try call(aa, page.session, &registry, "evaluate", .{ .object = args }, .{ .source = .user, .structured = true });
+        try std.testing.expectEqualStrings(case.json, json.text);
+    }
 }
 
 test "fill: the wrong element type names the constraint" {

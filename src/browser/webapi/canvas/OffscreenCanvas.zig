@@ -23,7 +23,9 @@ const Blob = @import("../Blob.zig");
 const EventTarget = @import("../EventTarget.zig");
 const Canvas = @import("../element/html/Canvas.zig");
 const OffscreenCanvasRenderingContext2D = @import("OffscreenCanvasRenderingContext2D.zig");
-// STEALTHPANDA: worker GL surface.
+// STEALTHPANDA: worker GL surface. Upstream's no-op WebGL2 interface
+// (canvas/WebGL2RenderingContext.zig) is not attached: the stealth
+// WebGL2RenderingContext below is the WebGL2 surface of this fork.
 const WebGLRenderingContext = @import("WebGLRenderingContext.zig");
 const stealth_webgl = @import("../../../stealth/webapi/WebGL.zig");
 const stealth_identity = @import("../../../stealth/identity.zig");
@@ -76,12 +78,12 @@ fn setHeight(self: *OffscreenCanvas, value: u32) void {
 
 fn getContext(self: *OffscreenCanvas, context_type: []const u8, exec: *Execution) !?DrawingContext {
     if (self._cached) |cached| {
-        return switch (cached) {
-            .@"2d" => if (std.mem.eql(u8, context_type, "2d")) cached else null,
-            // STEALTHPANDA: same cache-match semantics as HTMLCanvasElement.
-            .webgl => if (std.mem.eql(u8, context_type, "webgl") or std.mem.eql(u8, context_type, "experimental-webgl")) cached else null,
-            .webgl2 => if (std.mem.eql(u8, context_type, "webgl2")) cached else null,
+        const matches = switch (cached) {
+            .@"2d" => std.mem.eql(u8, context_type, "2d"),
+            .webgl => Canvas.webglVersion(context_type) == .webgl1,
+            .webgl2 => Canvas.webglVersion(context_type) == .webgl2,
         };
+        return if (matches) cached else null;
     }
 
     if (std.mem.eql(u8, context_type, "2d")) {
@@ -93,7 +95,10 @@ fn getContext(self: *OffscreenCanvas, context_type: []const u8, exec: *Execution
     // STEALTHPANDA: fingerprint-grade GL from OffscreenCanvas (workers
     // probe GL via OffscreenCanvas — stock lightpanda returned null,
     // failing every worker-side WebGL check). Stood-down (internal test)
-    // builds keep the stock null.
+    // builds keep the stock null. Upstream's no-op WebGL stack (behind
+    // --experimental-features webgl) is not wired here: the stealth
+    // surface above is this fork's WebGL surface, and upstream's tests
+    // for it (canvas/webgl.html) were dropped with it.
     if (stealth_identity.enabled) {
         if (std.mem.eql(u8, context_type, "webgl") or std.mem.eql(u8, context_type, "experimental-webgl")) {
             const ctx = try exec._factory.create(WebGLRenderingContext{});
@@ -163,8 +168,8 @@ pub const JsApi = struct {
     };
 
     pub const constructor = bridge.constructor(OffscreenCanvas.constructor, .{});
-    pub const width = bridge.accessor(OffscreenCanvas.getWidth, OffscreenCanvas.setWidth, .{});
-    pub const height = bridge.accessor(OffscreenCanvas.getHeight, OffscreenCanvas.setHeight, .{});
+    pub const width = bridge.fastAccessor("_width", OffscreenCanvas.setWidth);
+    pub const height = bridge.fastAccessor("_height", OffscreenCanvas.setHeight);
     pub const getContext = bridge.function(OffscreenCanvas.getContext, .{});
     pub const convertToBlob = bridge.function(OffscreenCanvas.convertToBlob, .{});
     pub const transferToImageBitmap = bridge.function(OffscreenCanvas.transferToImageBitmap, .{});

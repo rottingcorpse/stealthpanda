@@ -24,6 +24,8 @@ const Config = @import("../../../Config.zig");
 const Mime = @import("../../../browser/Mime.zig");
 const js = @import("../../../browser/js/js.zig");
 
+const log_domain = @import("log.zig");
+
 const log = lp.log;
 
 pub fn processMessage(cmd: *CDP.Command) !void {
@@ -170,6 +172,7 @@ pub fn setUserAgentOverride(cmd: *CDP.Command) !void {
 
     if (reserved) {
         log.warn(.cdp, "Emulation.setUserAgentOverride", .{ .param = "userAgent", .value = ua, .info = "User agent must not contain Mozilla. The `userAgent` parameter was ignored." });
+        try log_domain.sendWarning(cmd, "User agent override ignored: it must not contain Mozilla.");
         return cmd.sendResult(null, .{});
     }
 
@@ -235,6 +238,7 @@ fn setTimezoneOverride(cmd: *CDP.Command) !void {
     if (!cmd.cdp.app.config.cdpAllowTimezoneOverride()) {
         if (id.len > 0) {
             log.warn(.cdp, "Emulation.setTimezoneOverride", .{ .timezoneId = id, .info = "Ignored: start with --cdp-allow-timezone-override to change the time zone at runtime, or with --timezone to set it for the process." });
+            try log_domain.sendWarning(cmd, "Time zone override ignored: the browser was not started with --cdp-allow-timezone-override.");
         }
         return cmd.sendResult(null, .{});
     }
@@ -752,6 +756,31 @@ test "cdp.Emulation: setGeolocationOverride and clear" {
     try ctx.processMessage(.{ .id = 4, .method = "Emulation.clearGeolocationOverride" });
     try ctx.expectSentResult(null, .{ .id = 4 });
     try testing.expect(browser.geolocation_override == null);
+}
+
+test "cdp.Emulation: context disposal clears the geolocation override" {
+    var ctx = try testing.context();
+    defer ctx.deinit();
+    const browser = &ctx.cdp().browser;
+
+    try ctx.processMessage(.{
+        .id = 1,
+        .method = "Emulation.setGeolocationOverride",
+        .params = .{ .latitude = 12.0, .longitude = 34.0, .accuracy = 5 },
+    });
+    try ctx.expectSentResult(null, .{ .id = 1 });
+
+    _ = try ctx.loadBrowserContext(.{ .id = "BID-GEO-OLD" });
+    try testing.expectEqual(12.0, browser.geolocation_override.?.latitude);
+    try testing.expectEqual(34.0, browser.geolocation_override.?.longitude);
+    try testing.expectEqual(5.0, browser.geolocation_override.?.accuracy);
+
+    try ctx.processMessage(.{ .id = 2, .method = "Target.disposeBrowserContext", .params = .{ .browserContextId = "BID-GEO-OLD" } });
+    try ctx.expectSentResult(null, .{ .id = 2 });
+    try testing.expectEqual(null, browser.geolocation_override);
+
+    _ = try ctx.loadBrowserContext(.{ .id = "BID-GEO-NEW" });
+    try testing.expectEqual(null, browser.geolocation_override);
 }
 
 test "cdp.Emulation: navigator.geolocation reads the override" {

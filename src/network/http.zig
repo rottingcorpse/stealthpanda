@@ -193,8 +193,12 @@ pub const StatusText = struct {
         // Like libcurl, accept a tab wherever SP is expected.
         const sp1 = std.mem.findAny(u8, trimmed, " \t") orelse return .{ ._len = 0 };
         const sp2 = std.mem.findAnyPos(u8, trimmed, sp1 + 1, " \t") orelse return .{ ._len = 0 };
-        const phrase = trimmed[sp2 + 1 ..];
+        return .init(trimmed[sp2 + 1 ..]);
+    }
 
+    // A reason phrase given on its own (BiDi's network.provideResponse),
+    // cut to MAX_LEN like one read from a status line.
+    pub fn init(phrase: []const u8) StatusText {
         var len: usize = @min(phrase.len, MAX_LEN);
         if (len < phrase.len) {
             // Don't cut a UTF-8 sequence in half
@@ -274,6 +278,11 @@ pub const Connection = struct {
     // curl by commitHeaders. Owned here because curl reads it during
     // perform; freed on reset/deinit or by the next clearHeaders.
     _header_list: ?*libcurl.CurlSList = null,
+
+    // Headers destined for the proxy only (e.g. Proxy-Authorization), never
+    // the origin. curl's CURLOPT_HEADEROPT defaults to CURLHEADER_SEPARATE,
+    // so _header_list is never sent to the proxy.
+    _proxy_header_list: ?*libcurl.CurlSList = null,
 
     pub const Transport = union(enum) {
         none, // used for cases that manage their own connection, e.g. telemetry
@@ -385,14 +394,29 @@ pub const Connection = struct {
         self._header_list = updated;
     }
 
+    // `header` is raw curl header syntax; sent to the proxy (CONNECT and
+    // plain-HTTP-via-proxy requests) only, never to the origin.
+    pub fn addRawProxyHeader(self: *Connection, header: [*c]const u8) !void {
+        const updated = libcurl.curl_slist_append(self._proxy_header_list, header);
+        if (updated == null) {
+            return error.OutOfMemory;
+        }
+        self._proxy_header_list = updated;
+    }
+
     pub fn commitHeaders(self: *const Connection) !void {
         try libcurl.curl_easy_setopt(self._easy, .http_header, self._header_list);
+        try libcurl.curl_easy_setopt(self._easy, .proxy_header, self._proxy_header_list);
     }
 
     pub fn clearHeaders(self: *Connection) void {
         if (self._header_list) |list| {
             libcurl.curl_slist_free_all(list);
             self._header_list = null;
+        }
+        if (self._proxy_header_list) |list| {
+            libcurl.curl_slist_free_all(list);
+            self._proxy_header_list = null;
         }
     }
 
@@ -777,9 +801,14 @@ pub const Connection = struct {
     }
 
     // These are headers that may not be send to the users for inteception.
-    pub fn secretHeaders(self: *Connection, http_headers: *const Config.HttpHeaders) !void {
-        if (http_headers.proxy_bearer_header) |hdr| {
-            try self.addRawHeader(hdr);
+    // The proxy bearer token is proxy-only: use_proxy must be true, and it's
+    // sent via addRawProxyHeader so it never reaches the origin (see
+    // commitHeaders/CURLHEADER_SEPARATE).
+    pub fn secretHeaders(self: *Connection, http_headers: *const Config.HttpHeaders, use_proxy: bool) !void {
+        if (use_proxy) {
+            if (http_headers.proxy_bearer_header) |hdr| {
+                try self.addRawProxyHeader(hdr);
+            }
         }
     }
 
@@ -1048,6 +1077,7 @@ pub const ErrorReason = enum {
     too_large,
     aborted,
     robots_blocked,
+    robots_unreachable,
     bot_challenge,
     other,
 };
@@ -1078,6 +1108,7 @@ pub fn errorReason(err: anyerror) ErrorReason {
         error.WaitDeadlineExceeded,
         => .aborted,
         error.RobotsBlocked => .robots_blocked,
+        error.RobotsUnreachable => .robots_unreachable,
         error.BotChallenge => .bot_challenge,
         else => .other,
     };
@@ -1257,6 +1288,93 @@ test "opensocketCallback: block_private=false allows private IP" {
     defer _ = std.c.close(fd);
 
     try testing.expect(fd >= 0);
+}
+
+test "Connection.secretHeaders: the proxy bearer token only goes on the proxy-only list, and only when a proxy is configured" {
+    const network = &testing.test_app.network;
+    var conn = try Connection.init(network.certificates, network.config, null);
+    defer conn.deinit();
+
+    const headers = Config.HttpHeaders{
+        .user_agent = "x",
+        .proxy_bearer_header = "Proxy-Authorization: Bearer secret-token",
+        .accept_language = network.config.http_headers.accept_language,
+    };
+
+    try conn.secretHeaders(&headers, true);
+    try testing.expect(conn._header_list == null);
+    try testing.expect(conn._proxy_header_list != null);
+    try testing.expect(std.mem.indexOf(
+        u8,
+        std.mem.span(conn._proxy_header_list.?.data),
+        "Proxy-Authorization: Bearer secret-token",
+    ) != null);
+
+    conn.clearHeaders();
+    try conn.secretHeaders(&headers, false);
+    try testing.expect(conn._header_list == null);
+    try testing.expect(conn._proxy_header_list == null);
+}
+
+test "Connection: a proxy bearer header is sent in CONNECT and kept off the origin header list" {
+    const network = &testing.test_app.network;
+
+    const listen_sock = try sys_net.socket(posix.AF.INET, posix.SOCK.STREAM, 0);
+    defer sys_net.close(listen_sock);
+
+    var addr: posix.sockaddr.in = .{ .port = 0, .addr = @bitCast([4]u8{ 127, 0, 0, 1 }) };
+    try sys_net.bind(listen_sock, @ptrCast(&addr), @sizeOf(posix.sockaddr.in));
+    try sys_net.listen(listen_sock, 1);
+
+    const bound = try sys_net.boundAddress(listen_sock);
+    const proxy_port = bound.ip4.port;
+
+    const Capture = struct {
+        bytes: [1024]u8 = undefined,
+        len: usize = 0,
+    };
+    var capture: Capture = .{};
+
+    const thread = try std.Thread.spawn(.{}, struct {
+        fn run(sock: sys_net.socket_t, cap: *Capture) void {
+            const client_sock = sys_net.accept(sock, null, null, 0) catch return;
+            defer sys_net.close(client_sock);
+            cap.len = posix.read(client_sock, &cap.bytes) catch 0;
+            // Enough for curl to consider the tunnel established; the test
+            // only inspects the CONNECT request, so the tunnel is never used.
+            _ = sys_net.write(client_sock, "HTTP/1.1 200 Connection Established\r\n\r\n") catch {};
+        }
+    }.run, .{ listen_sock, &capture });
+
+    var conn = try Connection.init(network.certificates, network.config, null);
+    defer conn.deinit();
+
+    var proxy_buf: [32]u8 = undefined;
+    const proxy_url = try std.fmt.bufPrintSentinel(&proxy_buf, "http://127.0.0.1:{d}", .{proxy_port}, 0);
+    try conn.setProxy(proxy_url);
+    try conn.setConnectOnly(true);
+
+    const headers = Config.HttpHeaders{
+        .user_agent = "x",
+        .proxy_bearer_header = "Proxy-Authorization: Bearer secret-token",
+        .accept_language = network.config.http_headers.accept_language,
+    };
+    try conn.secretHeaders(&headers, true);
+    try conn.commitHeaders();
+
+    // The proxy bearer header must land only on _proxy_header_list, never on
+    // the origin-bound _header_list (setConnectOnly means curl never gets
+    // far enough to send an origin request, so this is the only way to
+    // check it wasn't merged in).
+    try testing.expect(conn._header_list == null);
+
+    try conn.setURL("https://example.invalid/");
+    _ = conn.perform() catch {};
+
+    thread.join();
+    const received = capture.bytes[0..capture.len];
+    try testing.expect(std.mem.startsWith(u8, received, "CONNECT example.invalid:443"));
+    try testing.expect(std.mem.indexOf(u8, received, "Proxy-Authorization: Bearer secret-token") != null);
 }
 
 test "Connection.inHttpRange: only a real status survives" {

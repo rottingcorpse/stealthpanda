@@ -1259,15 +1259,24 @@ pub fn isSvgLink(self: *Element) bool {
 // plaintext-only states, false for false, null for inherit (no attribute,
 // or an invalid value). The attribute only applies to HTML elements.
 pub fn contentEditableState(self: *Element) ?bool {
+    return (self.declaredEditability() orelse return null) != .disabled;
+}
+
+const Editability = enum { rich, plain, disabled };
+
+fn declaredEditability(self: *Element) ?Editability {
     if (self.is(Html) == null) {
         return null;
     }
     const value = self.getAttributeInterned("contenteditable") orelse return null;
-    if (value.len == 0 or std.ascii.eqlIgnoreCase(value, "true") or std.ascii.eqlIgnoreCase(value, "plaintext-only")) {
-        return true;
+    if (value.len == 0 or std.ascii.eqlIgnoreCase(value, "true")) {
+        return .rich;
+    }
+    if (std.ascii.eqlIgnoreCase(value, "plaintext-only")) {
+        return .plain;
     }
     if (std.ascii.eqlIgnoreCase(value, "false")) {
-        return false;
+        return .disabled;
     }
     return null;
 }
@@ -1293,11 +1302,20 @@ pub fn isEditingHost(self: *Element) bool {
 // An editing host or a descendant of one: the nearest contenteditable
 // attribute in a true or false state decides, then the document's designMode.
 pub fn isEditable(self: *Element) bool {
+    return self.inheritsEditability(false);
+}
+
+// Editable, and not in a plaintext-only host: content that can hold formatting.
+pub fn isRichlyEditable(self: *Element) bool {
+    return self.inheritsEditability(true);
+}
+
+fn inheritsEditability(self: *Element, rich_only: bool) bool {
     var node: ?*Node = self.asNode();
     while (node) |n| : (node = n.parentNode()) {
         if (n.is(Element)) |el| {
-            if (el.contentEditableState()) |editable| {
-                return editable;
+            if (el.declaredEditability()) |state| {
+                return state == .rich or (!rich_only and state == .plain);
             }
         } else if (n.is(Node.Document)) |document| {
             return document._design_mode;
@@ -1444,7 +1462,7 @@ fn blurFocusedArea(old: *Element, related: ?*EventTarget, frame: *Frame) !?*Even
     var el_related = related;
     while (el.is(Html.IFrame)) |iframe| {
         const window = iframe._window orelse break;
-        const child = window._frame;
+        const child = window._frame.get() orelse break;
         const inner = child.document._active_element orelse return null;
         child.document.setActiveElement(null, child);
         el = inner;
@@ -1584,8 +1602,9 @@ pub fn getAnimations(_: *const Element) []*Animation {
     return &.{};
 }
 
-pub fn animate(_: *Element, _: ?js.Object, _: ?js.Object, frame: *Frame) !*Animation {
-    const animation = try Animation.init(frame);
+pub fn animate(self: *Element, _: ?js.Object, _: ?js.Object, frame: *Frame) !*Animation {
+    const timeline = try self.asNode().getDocument(frame).getTimeline(frame);
+    const animation = try Animation.init(timeline, frame);
     try animation.play(frame);
     return animation;
 }
@@ -1595,7 +1614,7 @@ pub fn closest(self: *Element, input: []const u8, frame: *Frame) !?*Element {
         return error.SyntaxError;
     }
 
-    const selector = try Selector.cachedParse(frame._session.browser, input);
+    const selector = Selector.cachedParse(frame._session.browser, input) catch |err| return Selector.mapErrorToDOM(err);
 
     var current: ?*Element = self;
     while (current) |el| {
@@ -1666,14 +1685,19 @@ pub const Axis = enum {
 pub fn getElementAxis(self: *Element, frame: *Frame, comptime axis: Axis) Axis.State {
     const tag = self.getTag();
     const root = self.isRootContainer();
+    const replaced = tag == .img or tag == .iframe or tag == .canvas or tag == .video;
 
     if (self.ownerFrame(frame)) |owner| {
         const style_manager = &owner._style_manager;
         // Roots take only an inline size: a sheet's `height: 100vh` on body
         // would shrink the box every synthetic position must fit in.
+        // A presentational width or height attribute is a declaration.
         const size = if (root) style_manager.inlineSize(self, axis) else style_manager.declaredSize(self, axis);
         if (size) |v| {
             return .{ .value = v, .explicit = true };
+        }
+        if (replaced and style_manager.takesNaturalSize(self, axis) == false) {
+            return .{ .value = 5.0 };
         }
     }
 
@@ -1686,8 +1710,9 @@ pub fn getElementAxis(self: *Element, frame: *Frame, comptime axis: Axis) Axis.S
         } };
     }
 
-    // Presentational attributes lose to CSS sizes.
-    if (tag == .img or tag == .iframe or tag == .canvas or tag == .video) {
+    // The natural size, for when CSS overrides the attributes (`width:
+    // auto`). A canvas' are its own; an image's stand in, none is decoded.
+    if (tag == .img or tag == .canvas) {
         if (self.getAttributeSafe(comptime .wrap(@tagName(axis)))) |attr| {
             if (std.fmt.parseFloat(f64, attr)) |parsed| {
                 return .{ .value = parsed, .explicit = true };
@@ -1704,6 +1729,13 @@ pub fn getElementAxis(self: *Element, frame: *Frame, comptime axis: Axis) Axis.S
         }, .explicit = true };
     }
 
+    // An empty box, which a size-contained one is whatever it holds
+    if (self.ownerFrame(frame)) |owner| {
+        const kind = owner._style_manager.sizeContainment(self);
+        if (kind == .size or (axis == .width and kind == .inline_size)) {
+            return .{ .value = 0 };
+        }
+    }
     return .{ .value = 5.0 };
 }
 
@@ -1795,6 +1827,13 @@ fn documentOrigin(self: *Element, frame: *Frame) layout.Origin {
     return layout.boxOrigin(self, owner, frame);
 }
 
+/// Where the box is shown, in document coordinates: documentOrigin moved by
+/// the scroll containers it's in. offsetTop and offsetLeft don't move.
+fn shownOrigin(self: *Element, frame: *Frame) layout.Origin {
+    const owner = self.ownerFrame(frame) orelse return .{};
+    return layout.boxOrigin(self, owner, frame).minus(layout.scrollShift(self, owner));
+}
+
 // Plain rect values, no JS-backed allocation: the internal fast path shared by
 // getBoundingClientRect, getClientRects, and IntersectionObserver. A DOMRect is
 // only materialized at the JS boundary.
@@ -1820,7 +1859,7 @@ pub fn boundingClientRectValuesForVisible(self: *Element, frame: *Frame) DOMRect
 // position by the owning window's scroll position.
 pub fn clientOrigin(self: *Element, frame: *Frame) struct { x: f64, y: f64 } {
     const window = (self.ownerFrame(frame) orelse frame).window;
-    const origin = self.documentOrigin(frame);
+    const origin = self.shownOrigin(frame);
     return .{
         .x = origin.x - @as(f64, @floatFromInt(window.getScrollX())),
         .y = origin.y - @as(f64, @floatFromInt(window.getScrollY())),
@@ -2055,6 +2094,10 @@ pub fn horizontalPosition(self: *Element, frame: *Frame) f64 {
             const alongside = owner._style_manager.alongside(el);
             if (alongside == .grid) {
                 x += layout.gridItemLeft(el, parent.as(Element), owner);
+            } else if (alongside == .float) {
+                if (parent.is(Element)) |parent_el| {
+                    x += layout.floatLeft(el, parent_el, owner);
+                }
             } else if (LineCursor.Mode.from(alongside)) |mode| {
                 if (el == self) {
                     // Its own line is the one a caller reads child after
@@ -2087,6 +2130,8 @@ pub const LineCursor = struct {
     // Text before the box, unwrapped: on its line, or in a row the
     // anonymous item a run of it makes.
     text: ?layout.LineText(.full) = null,
+    // Whether the parent's white-space keeps newlines (see layout.ForcedLines)
+    keeps_newlines: ?bool = null,
     // A flex row's free space, read at the first offset; null for none
     space: ??layout.RowSpace = null,
     // A row's gap between its items, read at the first offsetOf
@@ -2103,12 +2148,13 @@ pub const LineCursor = struct {
         line,
 
         /// Null for a block-level box, on a line of its own at its parent's
-        /// left edge, and for a grid item, which its grid places.
+        /// left edge, and for a grid item or a float, which their parent's
+        /// layout places.
         pub fn from(alongside: StyleManager.Alongside) ?Mode {
             return switch (alongside) {
                 .row => .row,
                 .line => .line,
-                .block, .grid => null,
+                .block, .grid, .float => null,
             };
         }
     };
@@ -2133,7 +2179,7 @@ pub const LineCursor = struct {
         }
         var cursor: LineCursor = .init(parent, mode, frame);
         const x = cursor.offsetOf(node, owner);
-        style_manager.setLineResume(parent, cursor);
+        style_manager.setLineResume(parent, &cursor);
         return x;
     }
 
@@ -2155,6 +2201,17 @@ pub const LineCursor = struct {
     /// `node` is a child of the parent, at or after the last one asked for.
     pub fn offsetOf(self: *LineCursor, node: *Node, owner: *Frame) f64 {
         const style_manager = &owner._style_manager;
+        if (self.mode == .row) {
+            if (self.text) |t| {
+                if (style_manager.flexWraps(t.parent)) {
+                    if (node.is(Element)) |el| {
+                        if (layout.wrappedLeft(el, t.parent, owner)) |x| {
+                            return x;
+                        }
+                    }
+                }
+            }
+        }
         const space: ?layout.RowSpace = self.space orelse blk: {
             const space = if (self.mode == .row and self.text != null) layout.rowSpace(self.text.?.parent, owner) else null;
             self.space = space;
@@ -2168,7 +2225,17 @@ pub const LineCursor = struct {
             const sibling = s.is(Element) orelse {
                 if (self.text) |*t| {
                     if (s.is(Node.CData.Text)) |data| {
-                        t.add(data.ownData(), owner);
+                        // A row's text is one item, whatever its newlines
+                        var lines: layout.ForcedLines = if (self.mode == .line) .init(data.ownData(), t.parent, &self.keeps_newlines, owner) else .whole(data.ownData());
+                        var first = true;
+                        while (lines.next()) |segment| : (first = false) {
+                            if (first == false) {
+                                // A preserved newline ends the line
+                                self.x = 0;
+                                _ = t.end();
+                            }
+                            t.add(segment, owner);
+                        }
                     }
                 }
                 continue;
@@ -2180,6 +2247,14 @@ pub const LineCursor = struct {
                     self.x = 0;
                     if (self.text) |*t| {
                         _ = t.end();
+                    }
+                    continue;
+                },
+                .float => if (self.mode == .line) {
+                    // The line starts right of a left float. Where the float
+                    // went isn't checked: it may sit beside another line.
+                    if (style_manager.floatPlacement(sibling).side == .left) {
+                        self.x += layout.boxWidth(sibling, owner) + layout.inlineMargins(sibling, owner);
                     }
                     continue;
                 },
@@ -2235,7 +2310,7 @@ pub const LineCursor = struct {
     // Chrome's 1/64px layout unit, like an element item; it's never shrunk.
     fn addTextItem(self: *LineCursor) void {
         const t = &(self.text orelse return);
-        const width = @round(t.end() * 64) / 64;
+        const width = layout.snapWidth(t.end());
         if (width > 0) {
             self.addItem(width);
         }
@@ -2257,6 +2332,16 @@ pub fn getElementsByClassName(self: *Element, class_name: []const u8, frame: *Fr
 pub fn clone(self: *Element, deep: bool, document: *const Node.Document, frame: *Frame) !*Node {
     const tag_name = self.getTagNameDump();
     const node = try Frame.node_factory.createElementNS(document, self._namespace, tag_name, &self._attributes);
+
+    // The clone takes our is value, which `new MyButton()` holds without an
+    // `is` attribute. TODO: one that disagrees with our `is` attribute should
+    // win over it too.
+    if (frame.getCustomizedBuiltInDefinition(self)) |definition| {
+        const cloned = node.as(Element);
+        if (document._frame != null and !cloned._flags.builtin_undefined and !cloned._flags.customized_builtin) {
+            try Element.Html.Custom.initBuiltInWithIs(cloned, definition.name, frame);
+        }
+    }
 
     // A namespace outside the built-in set lives in a side table; the clone
     // must report the same namespaceURI.
@@ -2297,26 +2382,124 @@ pub fn clone(self: *Element, deep: bool, document: *const Node.Document, frame: 
 }
 
 pub fn scrollIntoViewIfNeeded(self: *Element, center_if_needed: ?bool, frame: *Frame) void {
-    _ = center_if_needed;
-    const y = self.documentOrigin(frame).y;
-    const scroll_y: f64 = @floatFromInt(frame.window.getScrollY());
-    const viewport_height: f64 = @floatFromInt(frame.window.getInnerHeight(frame));
-    if (y >= scroll_y and y < scroll_y + viewport_height) {
-        return;
+    // CDP's DOM.scrollIntoViewIfNeeded too: what a driver runs before a click
+    const alignment: ScrollAlign = if (center_if_needed orelse true) .center_if_needed else .nearest;
+    self.revealInScrollContainers(alignment, alignment, frame);
+    const delta = self.windowDelta(alignment, frame);
+    if (delta != 0) {
+        const window = frame.window;
+        window.scrollTo(.{ .x = 0 }, @intFromFloat(@max(0, @as(f64, @floatFromInt(window.getScrollY())) + delta)), frame) catch {};
     }
-    self.scrollIntoView(null, frame);
 }
 
-const ScrollIntoViewOpts = union {
+const ScrollIntoViewOpts = union(enum) {
     align_to_top: bool,
-    obj: js.Object,
+    opts: Opts,
+
+    const Opts = struct {
+        behavior: []const u8 = "",
+        block: []const u8 = "start",
+        @"inline": []const u8 = "nearest",
+    };
+};
+
+// ScrollLogicalPosition, and scrollIntoViewIfNeeded's centering
+const ScrollAlign = enum {
+    start,
+    center,
+    end,
+    nearest,
+    // Nothing when it's all shown, the nearest edge when part of it is,
+    // centered when none is
+    center_if_needed,
+
+    fn parse(value: []const u8, default: ScrollAlign) ScrollAlign {
+        const Logical = enum { start, center, end, nearest };
+        return switch (std.meta.stringToEnum(Logical, value) orelse return default) {
+            inline else => |logical| @field(ScrollAlign, @tagName(logical)),
+        };
+    }
+
+    // How far to scroll a scrollport at `port_start` of `port_size` so a box
+    // of `size` at `start` sits where this alignment puts it. `nearest`
+    // scrolls the least that shows it, whole pixels away from the edge.
+    fn delta(self: ScrollAlign, start: f64, size: f64, port_start: f64, port_size: f64) f64 {
+        return switch (self) {
+            .start => @round(start - port_start),
+            .end => @round(start + size - (port_start + port_size)),
+            .center => @round(start + size / 2 - (port_start + port_size / 2)),
+            .nearest => blk: {
+                if (start < port_start or size > port_size) {
+                    break :blk @floor(start - port_start);
+                }
+                const overflow = start + size - (port_start + port_size);
+                break :blk if (overflow > 0) @ceil(overflow) else 0;
+            },
+            .center_if_needed => blk: {
+                const end = start + size;
+                const port_end = port_start + port_size;
+                if (start >= port_start and end <= port_end) {
+                    break :blk 0;
+                }
+                if (end <= port_start or start >= port_end) {
+                    break :blk ScrollAlign.center.delta(start, size, port_start, port_size);
+                }
+                break :blk ScrollAlign.nearest.delta(start, size, port_start, port_size);
+            },
+        };
+    }
 };
 pub fn scrollIntoView(self: *Element, opts: ?ScrollIntoViewOpts, frame: *Frame) void {
-    _ = opts;
-    // Scroll the window so the element's top is brought into the viewport.
-    // Same top as getBoundingClientRect.
-    const y = self.documentOrigin(frame).y;
-    frame.window.scrollTo(.{ .x = 0 }, @trunc(@max(0, y)), frame) catch {};
+    var block: ScrollAlign = .start;
+    var inline_align: ScrollAlign = .nearest;
+    if (opts) |o| switch (o) {
+        .align_to_top => |top| block = if (top) .start else .end,
+        .opts => |d| {
+            block = .parse(d.block, .start);
+            inline_align = .parse(d.@"inline", .nearest);
+        },
+    };
+    self.revealInScrollContainers(block, inline_align, frame);
+    const window = frame.window;
+    const delta = self.windowDelta(block, frame);
+    window.scrollTo(.{ .x = 0 }, @intFromFloat(@max(0, @as(f64, @floatFromInt(window.getScrollY())) + delta)), frame) catch {};
+}
+
+// How far the window scrolls, vertically, to show the element as `block`
+// aligns it, once its scroll containers have (revealInScrollContainers)
+fn windowDelta(self: *Element, block: ScrollAlign, frame: *Frame) f64 {
+    const window = frame.window;
+    const y = self.shownOrigin(frame).y;
+    return block.delta(y, self.boxAxis(frame, .height), @floatFromInt(window.getScrollY()), @floatFromInt(window.getInnerHeight(frame)));
+}
+
+// Each scroll container that moves the element, nearest first, scrolls so
+// the element's box sits in its own as `block` and `inline` align it.
+fn revealInScrollContainers(self: *Element, block: ScrollAlign, inline_align: ScrollAlign, frame: *Frame) void {
+    const owner = self.ownerFrame(frame) orelse return;
+    const style_manager = &owner._style_manager;
+    var el = self;
+    // The boxes whose scroll moves it, as layout.scrollShift walks them
+    while (layout.placingBox(el, style_manager.position(el), owner)) |container| {
+        el = container;
+        if (container.isRootContainer()) {
+            return;
+        }
+        if (style_manager.isScrollContainer(container) == false or style_manager.hasDisplayContents(container)) {
+            continue;
+        }
+        // Read again after each scroll: the one below moved the element
+        const target = self.shownOrigin(frame);
+        const box = container.shownOrigin(frame);
+        const left = inline_align.delta(target.x, self.boxAxis(frame, .width), box.x, container.clientAxis(frame, .width));
+        const top = block.delta(target.y, self.boxAxis(frame, .height), box.y, container.clientAxis(frame, .height));
+        if (left != 0 or top != 0) {
+            _ = container.writeScroll(.{ .by = .{
+                .left = if (left != 0) @intFromFloat(left) else null,
+                .top = if (top != 0) @intFromFloat(top) else null,
+            } }, frame) catch {};
+        }
+    }
 }
 
 // The scrollTo/scrollBy argument shape shared with Window: positional (x, y)
@@ -2406,6 +2589,8 @@ fn writeScroll(self: *Element, write: ScrollWrite, frame: *Frame) !bool {
     }
     gop.value_ptr.x = x;
     gop.value_ptr.y = y;
+    owner._style_manager.elementScrolled();
+    Frame.observers.intersectionScrolled(owner);
     try self.scheduleScrollEvents(gop.value_ptr, owner);
     return true;
 }
@@ -3048,7 +3233,7 @@ pub const JsApi = struct {
     pub const getElementsByTagName = bridge.function(Element.getElementsByTagName, .{});
     pub const getElementsByTagNameNS = bridge.function(Element.getElementsByTagNameNS, .{});
     pub const getElementsByClassName = bridge.function(Element.getElementsByClassName, .{});
-    pub const children = bridge.accessor(Element.getChildren, null, .{});
+    pub const children = bridge.accessor(Element.getChildren, null, .{ .cache = .{ .private = "children" } });
     pub const focus = bridge.function(Element.focus, .{});
     pub const blur = bridge.function(Element.blur, .{});
     pub const scrollIntoView = bridge.function(Element.scrollIntoView, .{});

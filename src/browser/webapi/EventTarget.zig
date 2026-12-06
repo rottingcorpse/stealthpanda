@@ -23,6 +23,7 @@ const js = @import("../js/js.zig");
 const Page = @import("../Page.zig");
 const Frame = @import("../Frame.zig");
 const Factory = @import("../Factory.zig");
+const reflect = @import("../reflect.zig");
 const EventManager = @import("../EventManager.zig");
 
 const Node = @import("Node.zig");
@@ -198,6 +199,27 @@ pub fn subtype(self: *const EventTarget, comptime T: type) *T {
     return sub;
 }
 
+// Takes the reference a JS wrapper of this target would (see
+// reflect.refMostSpecific), so the target outlives its wrapper. Returns false
+// for nodes and windows, which live as long as their frame, and for types
+// that aren't reference-counted. Not named acquireRef: Local.findFinalizerType
+// would make EventTarget the finalizer type of every target.
+pub fn retain(self: *EventTarget, page: *Page) bool {
+    return self.refMostSpecific(.acquire, page);
+}
+
+// Undoes a retain that returned true.
+pub fn releaseRetained(self: *EventTarget, page: *Page) void {
+    _ = self.refMostSpecific(.release, page);
+}
+
+fn refMostSpecific(self: *EventTarget, comptime op: reflect.RefOp, page: *Page) bool {
+    return switch (self._type) {
+        .generic, .node, .window => false,
+        inline else => |tag| reflect.refMostSpecific(self.subtype(Subtype(tag)), op, page),
+    };
+}
+
 // Returns the target as a more specific type, or null if it isn't a `T`.
 pub fn is(self: *EventTarget, comptime T: type) ?*T {
     switch (self._type) {
@@ -239,7 +261,7 @@ pub fn dispatchEvent(self: *EventTarget, event: *Event, exec: *js.Execution) !bo
                 .node => self.subtype(Node).ownerFrame(caller) orelse caller,
                 .window => blk: {
                     const window = self.subtype(Window);
-                    break :blk if (window._closed) caller else window._frame;
+                    break :blk if (window._closed) caller else window._frame.get() orelse caller;
                 },
                 else => caller,
             };

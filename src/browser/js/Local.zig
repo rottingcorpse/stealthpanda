@@ -278,6 +278,9 @@ pub fn mapZigInstanceToJs(self: *const Local, js_obj_handle: ?*const v8.Object, 
     const T = @TypeOf(value);
     switch (@typeInfo(T)) {
         .@"struct" => {
+            if (@hasDecl(T, "NoIdentityOf")) {
+                return .{ .local = self, .handle = try self.wrapNoIdentity(js_obj_handle, T.NoIdentityOf, value.ptr) };
+            }
             // Struct, has to be placed on the heap. It lives as long as its identity map
             // entry and strong v8.Global, which can outlive this context (e.g. an iframe
             // or popup re-navigated in place).
@@ -368,7 +371,7 @@ pub fn zigValueToJs(self: *const Local, value: anytype, comptime opts: CallOpts)
         },
         .@"struct" => |s| {
             if (@hasDecl(T, "NoIdentityOf")) {
-                return .{ .local = self, .handle = @ptrCast(try self.wrapNoIdentity(T.NoIdentityOf, value.ptr)) };
+                return .{ .local = self, .handle = @ptrCast(try self.wrapNoIdentity(null, T.NoIdentityOf, value.ptr)) };
             }
             if (@hasDecl(T, "JsApi")) {
                 if (bridge.JsApiLookup.has(T.JsApi)) {
@@ -570,7 +573,7 @@ pub fn jsValueToZig(self: *const Local, comptime T: type, js_val: js.Value) !T {
                 }
                 if (@hasDecl(ptr.child, "JsApi")) {
                     std.debug.assert(bridge.JsApiLookup.has(ptr.child.JsApi));
-                    return TaggedOpaque.fromJS(*ptr.child, @ptrCast(js_val.handle));
+                    return TaggedOpaque.fromJS(*ptr.child, self.isolate.handle, @ptrCast(js_val.handle));
                 }
             },
             .slice => {
@@ -1076,7 +1079,7 @@ fn probeJsValueToZig(self: *const Local, comptime T: type, js_val: js.Value) !Pr
                     // of having a version of TaggedOpaque which
                     // returns a boolean or an optional, we rely on the
                     // main implementation and just handle the error.
-                    const attempt = TaggedOpaque.fromJS(*ptr.child, @ptrCast(js_val.handle));
+                    const attempt = TaggedOpaque.fromJS(*ptr.child, self.isolate.handle, @ptrCast(js_val.handle));
                     if (attempt) |value| {
                         return .{ .value = value };
                     } else |_| {
@@ -1389,10 +1392,24 @@ fn wrapLeaf(self: *const Local, js_obj_handle: ?*const v8.Object, comptime T: ty
     }
     const resolved = resolveT(T, value);
     const store_tagged = comptime !@hasDecl(T.JsApi.Meta, "empty_with_no_proto");
-    return self.wrapNew(js_obj_handle, &resolved, slot, store_tagged);
+    const handle = try self.wrapNew(js_obj_handle, &resolved, slot, store_tagged);
+    if (comptime bridge.isCrossOrigin(T.JsApi)) {
+        var out: v8.MaybeBool = undefined;
+        v8.v8__Object__SetPrototype(handle, self.handle, @ptrCast(self.isolate.initNull()), &out);
+    }
+    return handle;
 }
 
-fn wrapNoIdentity(self: *const Local, comptime T: type, value: *T) !*const v8.Object {
+// `js_obj_handle` is the constructor's `this`, null otherwise.
+fn wrapNoIdentity(self: *const Local, js_obj_handle: ?*const v8.Object, comptime T: type, value: @FieldType(js.NoIdentity(T), "ptr")) !*const v8.Object {
+    if (comptime @hasDecl(T.JsApi.Meta, "empty_with_no_proto")) {
+        // Nothing to link to: just an instance of the class.
+        if (js_obj_handle) |handle| {
+            return handle;
+        }
+        const template = v8.v8__FunctionTemplate__InstanceTemplate(self.ctx.templates[T.JsApi.Meta.class_id]).?;
+        return v8.v8__ObjectTemplate__NewInstance(template, self.handle).?;
+    }
     comptime {
         if (@hasField(T, "_type") or findFinalizerType(T) != null) {
             @compileError(@typeName(T) ++ ": js.NoIdentity needs a most specific type without a finalizer");
@@ -1404,11 +1421,11 @@ fn wrapNoIdentity(self: *const Local, comptime T: type, value: *T) !*const v8.Ob
         const key = js.Identity.keyOf(value);
         std.debug.assert(identity.identity_map.contains(key) == false);
         const gop = try identity.no_identity.getOrPut(identity.allocator, key);
-        std.debug.assert(gop.found_existing == false);
+        std.debug.assert(gop.found_existing == false or @hasDecl(T.JsApi.Meta, "shared_instance"));
     }
     const resolved = resolveT(T, value);
     const store_tagged = comptime !@hasDecl(T.JsApi.Meta, "empty_with_no_proto");
-    return self.wrapNew(null, &resolved, null, store_tagged);
+    return self.wrapNew(js_obj_handle, &resolved, null, store_tagged);
 }
 
 const IdentityLookup = union(enum) {

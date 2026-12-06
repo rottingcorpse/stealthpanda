@@ -28,6 +28,9 @@ const Element = @import("../../Element.zig");
 
 const OffscreenCanvas = @import("../../canvas/OffscreenCanvas.zig");
 const WebGLRenderingContext = @import("../../canvas/WebGLRenderingContext.zig");
+// STEALTHPANDA: upstream's no-op WebGL2 interface (canvas/WebGL2RenderingContext.zig)
+// is not attached — the stealth WebGL2RenderingContext imported below is this
+// fork's WebGL2 surface (src/stealth/webapi/WebGL.zig).
 const CanvasRenderingContext2D = @import("../../canvas/CanvasRenderingContext2D.zig");
 // STEALTHPANDA: fingerprint-grade webgl2 context (src/stealth/webapi/).
 const stealth_webgl = @import("../../../../stealth/webapi/WebGL.zig");
@@ -79,8 +82,8 @@ fn getContext(self: *Canvas, context_type: []const u8, frame: *Frame) !?DrawingC
     if (self._cached) |cached| {
         const matches = switch (cached) {
             .@"2d" => std.mem.eql(u8, context_type, "2d"),
-            .webgl => std.mem.eql(u8, context_type, "webgl") or std.mem.eql(u8, context_type, "experimental-webgl"),
-            .webgl2 => std.mem.eql(u8, context_type, "webgl2"),
+            .webgl => webglVersion(context_type) == .webgl1,
+            .webgl2 => webglVersion(context_type) == .webgl2,
         };
         return if (matches) cached else null;
     }
@@ -96,8 +99,10 @@ fn getContext(self: *Canvas, context_type: []const u8, frame: *Frame) !?DrawingC
         // (deliberate half-API avoidance); the stealth surface answers
         // every parameter/extension/precision probe coherently, so the
         // "worst of both worlds" concern above does not apply. Stood-down
-        // (internal test) builds keep the stock null — upstream's own
-        // status notes/tests describe WebGL as not provided.
+        // (internal test) builds keep the stock null. Upstream's no-op
+        // WebGL stack (behind --experimental-features webgl) is not wired
+        // here: the stealth surface above is this fork's WebGL surface,
+        // and upstream's own tests for it are dropped with it.
         if (stealth_identity.enabled) {
             if (std.mem.eql(u8, context_type, "webgl") or std.mem.eql(u8, context_type, "experimental-webgl")) {
                 const ctx = try frame._factory.create(WebGLRenderingContext{});
@@ -108,11 +113,10 @@ fn getContext(self: *Canvas, context_type: []const u8, frame: *Frame) !?DrawingC
                 break :blk .{ .webgl2 = ctx };
             }
         }
-
         // STEALTHPANDA: stock note for refused GL contexts — stood-down
         // (internal test) builds land here, and upstream's goto note text
         // ("The page asked for WebGL...") derives from it.
-        if (isWebGL(context_type)) {
+        if (webglVersion(context_type) != null) {
             frame.page.status.noteUnsupported(.webgl);
         }
         return null;
@@ -121,13 +125,17 @@ fn getContext(self: *Canvas, context_type: []const u8, frame: *Frame) !?DrawingC
     return drawing_context;
 }
 
-pub fn isWebGL(context_type: []const u8) bool {
-    inline for (&.{ "webgl", "webgl2", "experimental-webgl" }) |needle| {
-        if (std.mem.eql(u8, context_type, needle)) {
-            return true;
-        }
-    }
-    return false;
+/// STEALTHPANDA: which WebGL generation a getContext() string asks for.
+/// Local to Canvas — upstream's canvas/webgl.zig Version enum went with
+/// the no-op GL stack this fork does not attach.
+pub const Version = enum { webgl1, webgl2 };
+pub fn webglVersion(context_type: []const u8) ?Version {
+    const versions = std.StaticStringMap(Version).initComptime(.{
+        .{ "webgl", .webgl1 },
+        .{ "experimental-webgl", .webgl1 },
+        .{ "webgl2", .webgl2 },
+    });
+    return versions.get(context_type);
 }
 
 fn hasBitmap(self: *const Canvas) bool {

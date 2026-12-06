@@ -26,6 +26,7 @@ comptime {
 pub const log = @import("log.zig");
 pub const mcp = @import("mcp.zig");
 pub const App = @import("App.zig");
+pub const Cloud = @import("Cloud.zig");
 pub const Arena = @import("Arena.zig");
 pub const Regex = @import("Regex.zig");
 pub const Config = @import("Config.zig");
@@ -48,6 +49,7 @@ pub const LimitedWriter = @import("LimitedWriter.zig");
 pub const SemanticTree = @import("SemanticTree.zig");
 pub const NodeRegistry = @import("NodeRegistry.zig");
 pub const crash_handler = @import("crash_handler.zig");
+pub const JsonEscapingWriter = @import("JsonEscapingWriter.zig");
 
 // for `zig build test-server`
 pub const test_routes = @import("test_routes.zig");
@@ -68,6 +70,7 @@ pub const tools = @import("browser/tools.zig");
 pub const actions = @import("browser/actions.zig");
 pub const Browser = @import("browser/Browser.zig");
 pub const Session = @import("browser/Session.zig");
+pub const PaymentRequest = @import("browser/webapi/payment/PaymentRequest.zig");
 pub const markdown = @import("browser/markdown.zig");
 pub const screenshot = @import("browser/screenshot.zig");
 pub const RenderTree = @import("browser/RenderTree.zig");
@@ -450,6 +453,7 @@ fn followMarkdownAlternates(session: *Session, pages: []Session.PageHandle, erro
 
 fn writeResults(app: *App, opts: FetchOpts, pages: []const Session.PageHandle, errors: []?anyerror, alternates: []const bool) !void {
     const writer = opts.writer orelse return;
+    defer writer.flush() catch {};
 
     if (opts.json) {
         // A single url keeps the original bare-object output. Multiple urls are
@@ -598,6 +602,7 @@ fn writeJsonEnvelope(writer: *std.Io.Writer, frame: ?*Frame, dump_mode: ?Config.
         .dump = if (dump_mode) |mode| @tagName(mode) else "",
         .content = content,
         .@"error" = if (err) |e| @errorName(e) else null,
+        .terminated = if (frame) |f| f.js.env.terminatePending() else false,
         .bot_challenge = if (frame) |f| f._bot_challenge else null,
         .page_status = if (frame) |f| &f.page.status else null,
     }, .{}, writer);
@@ -744,6 +749,7 @@ test "writeJsonEnvelope: page status" {
     try writeJsonEnvelope(&aw.writer, page.frame().?, null, "", null);
     try testing.expectJson(.{
         .http_status = 200,
+        .terminated = false,
         .page_status = .{
             .js_errors = 2,
             .unsupported = .{ .webgl = 0, .canvas2d = 0 },

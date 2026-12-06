@@ -22,6 +22,7 @@ const lp = @import("lightpanda");
 const js = @import("js.zig");
 const bridge = @import("bridge.zig");
 const Context = @import("Context.zig");
+const Anchor = @import("handle.zig").Anchor;
 const WasmStreaming = @import("WasmStreaming.zig");
 const Isolate = @import("Isolate.zig");
 const Platform = @import("Platform.zig");
@@ -285,6 +286,8 @@ const ContextParams = struct {
     call_arena: Allocator,
     local_arena: Allocator,
     debug_name: []const u8 = "Context",
+    // For an isolated world, this is the main world of its `Frame`.
+    main_world: ?*Context = null,
 };
 
 pub fn createContext(self: *Env, frame: *Frame, params: ContextParams) !*Context {
@@ -362,6 +365,16 @@ fn _createContext(self: *Env, global: anytype, params: ContextParams) !*Context 
     errdefer page.releaseOrigin(origin);
 
     const context = try context_arena.create(Context);
+
+    // `Anchor` is owned by `Page` and `Context` holds a pointer to it. An
+    // `Anchor` can, and is going to, outlive the `Context`.
+    const anchor = try page.arena.create(Anchor);
+    anchor.* = .{
+        .context = context,
+        .page = page,
+        .main = if (params.main_world) |main| main.anchor else anchor,
+    };
+
     context.* = .{
         .env = self,
         .global = if (comptime is_frame) .{ .frame = global } else .{ .worker = global },
@@ -370,6 +383,7 @@ fn _createContext(self: *Env, global: anytype, params: ContextParams) !*Context 
         .page = page,
         .isolate = isolate,
         .arena = context_arena,
+        .anchor = anchor,
         .handle = context_global,
         .templates = self.templates,
         .call_arena = params.call_arena,
@@ -660,6 +674,15 @@ pub fn msToNextTask(self: *Env) ?u64 {
     var next_task: u64 = std.math.maxInt(u64);
     for (self.contexts.items) |ctx| {
         const candidate = ctx.scheduler.msToNext() orelse continue;
+        next_task = @min(candidate, next_task);
+    }
+    return if (next_task == std.math.maxInt(u64)) null else next_task;
+}
+
+pub fn msToNextBlockingTask(self: *Env) ?u64 {
+    var next_task: u64 = std.math.maxInt(u64);
+    for (self.contexts.items) |ctx| {
+        const candidate = ctx.scheduler.msToNextBlocking() orelse continue;
         next_task = @min(candidate, next_task);
     }
     return if (next_task == std.math.maxInt(u64)) null else next_task;
@@ -1038,22 +1061,36 @@ const DisabledApiNames = struct {
 const PrivateSymbols = struct {
     const Private = @import("Private.zig");
 
+    // Each is created under its field name.
     child_nodes: Private,
+    children: Private,
     crypto_key_algorithm: Private,
     crypto_key_usages: Private,
+    document_all: Private,
+    document_anchors: Private,
+    document_applets: Private,
+    // document.embeds and document.plugins: the same object.
+    document_embeds: Private,
+    document_forms: Private,
+    document_images: Private,
+    document_links: Private,
+    document_scripts: Private,
+    // Set on a WebGL object (WebGLBuffer, …) once bound, and once deleted
+    webgl_bound: Private,
+    webgl_deleted: Private,
 
     fn init(isolate: *v8.Isolate) PrivateSymbols {
-        return .{
-            .child_nodes = Private.init(isolate, "child_nodes"),
-            .crypto_key_algorithm = Private.init(isolate, "crypto_key_algorithm"),
-            .crypto_key_usages = Private.init(isolate, "crypto_key_usages"),
-        };
+        var self: PrivateSymbols = undefined;
+        inline for (@typeInfo(PrivateSymbols).@"struct".field_names) |name| {
+            @field(self, name) = Private.init(isolate, name);
+        }
+        return self;
     }
 
     fn deinit(self: *PrivateSymbols) void {
-        self.child_nodes.deinit();
-        self.crypto_key_algorithm.deinit();
-        self.crypto_key_usages.deinit();
+        inline for (@typeInfo(PrivateSymbols).@"struct".field_names) |name| {
+            @field(self, name).deinit();
+        }
     }
 };
 
@@ -1250,7 +1287,7 @@ test "Env: Worker context " {
     const worker = try @import("../webapi/Worker.zig").init("http://localhost:9582/src/browser/tests/testing.js", null, frame);
 
     var ls: js.Local.Scope = undefined;
-    worker._worker_scope._proto.js.localScope(&ls);
+    worker._worker_scope.?._proto.js.localScope(&ls);
     defer ls.deinit();
 
     try testing.expectEqual(true, (try ls.local.exec("typeof Node === 'undefined'", null)).isTrue());

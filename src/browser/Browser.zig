@@ -227,6 +227,12 @@ pub fn setPermission(self: *Browser, name: []const u8, state: PermissionState) !
     gop.value_ptr.* = state;
 }
 
+pub fn setClipboard(self: *Browser, text: []const u8) !void {
+    const copy = try self.allocator.dupe(u8, text);
+    self.allocator.free(self.clipboard);
+    self.clipboard = copy;
+}
+
 // Clear all stored permissions, freeing the keys. Used by CDP
 // Browser.resetPermissions and on teardown.
 pub fn clearPermissions(self: *Browser) void {
@@ -288,6 +294,7 @@ pub fn closeSession(self: *Browser) void {
         session.deinit();
         self.session = null;
         self.viewport_override = null;
+        self.geolocation_override = null;
     }
     self.clearTimezoneOverride();
     self.flushArenaMemory();
@@ -350,6 +357,10 @@ pub fn hasMacrotasks(self: *Browser) bool {
 
 pub fn msToNextTask(self: *Browser) ?u64 {
     return self.env.msToNextTask();
+}
+
+pub fn msToNextBlockingTask(self: *Browser) ?u64 {
+    return self.env.msToNextBlockingTask();
 }
 
 pub fn runIdleTasks(self: *const Browser) void {

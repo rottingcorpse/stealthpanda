@@ -371,6 +371,8 @@ const LpBox = extern struct {
 };
 
 const BOX_OUTLINE: u32 = 1 << 0;
+const BOX_CLIP: u32 = 1 << 1;
+const BOX_NOWRAP: u32 = 1 << 2;
 
 const LpRenderOpts = extern struct {
     width: u32,
@@ -389,6 +391,7 @@ const SPAN_UNDERLINE: u32 = 1 << 2;
 const SPAN_MONO: u32 = 1 << 3;
 const SPAN_STRIKE: u32 = 1 << 4;
 const SPAN_HAS_COLOR: u32 = 1 << 5;
+const SPAN_HIDDEN: u32 = 1 << 6;
 
 const BLOCK_TIGHT: u8 = 1 << 0;
 
@@ -539,6 +542,8 @@ const LpAbi = extern struct {
     box_font_size: u32,
     box_flags: u32,
     box_outline: u32,
+    box_clip: u32,
+    box_nowrap: u32,
 
     opts_size: u32,
     opts_align: u32,
@@ -640,6 +645,7 @@ const LpAbi = extern struct {
     span_mono: u32,
     span_strike: u32,
     span_has_color: u32,
+    span_hidden: u32,
 
     block_heading: u32,
     block_pre: u32,
@@ -1216,6 +1222,7 @@ const BoxCollector = struct {
     link: u8 = 0,
     mono: u8 = 0,
     pre: u8 = 0,
+    hidden: bool = false,
 
     const Error = Allocator.Error;
 
@@ -1227,12 +1234,19 @@ const BoxCollector = struct {
     const Close = union(enum) {
         none,
         // an element folded into its box's text
-        inline_element: Style,
+        inline_element: InlineClose,
         box: BoxClose,
+    };
+
+    const InlineClose = struct {
+        style: Style,
+        // The parent's, restored
+        hidden: bool,
     };
 
     const BoxClose = struct {
         style: Style,
+        hidden: bool,
         // A block: the text after it goes below it
         breaks: bool,
         index: u32,
@@ -1332,19 +1346,26 @@ const BoxCollector = struct {
         }
         const style: Style = .of(el, tag);
         const content = self.tree.content(el, display == .flex or display == .grid);
+        const parent_hidden = self.hidden;
+        self.hidden = style_manager.hasVisibilityHiddenInherited(el);
+
+        // An item of a column flex or a one-column grid is blockified,
+        // whatever its display: a block of its own (flowRole and alongside
+        // read its own display)
+        const stacked = role == .line and isStackedItem(el, style_manager);
 
         // Lays out as a box of its own: a block, a positioned box, a flex
         // row's item or a table cell, a grid item, a replaced element
-        const owns_box = role != .line or isReplaced(tag) or switch (style_manager.alongside(el)) {
-            .row, .grid => true,
+        const owns_box = role != .line or stacked or isReplaced(tag) or switch (style_manager.alongside(el)) {
+            .row, .grid, .float => true,
             .block, .line => false,
         };
         if (owns_box == false) {
             self.applyStyle(style, 1);
-            return self.open(.init(content), .{ .inline_element = style });
+            return self.open(.init(content), .{ .inline_element = .{ .style = style, .hidden = parent_hidden } });
         }
 
-        const breaks = role == .block;
+        const breaks = role == .block or stacked;
         if (breaks) {
             try self.endSegment(self.segment());
         }
@@ -1352,6 +1373,19 @@ const BoxCollector = struct {
         const y = finite(page_layout.boxTop(el, owner) - self.origin_y);
         const width = finite(page_layout.boxWidth(el, owner));
         const font_size = finite(style_manager.computedFontSize(el));
+        var flags = self.box_flags;
+        if (self.hidden) {
+            // Still laid out, so its box keeps its place, but nothing paints
+            flags &= ~BOX_OUTLINE;
+        }
+        if (tag == .img) {
+            // An image's alt stands in for its pixels, so it stays inside
+            // them, as in a broken image Chrome sizes
+            flags |= BOX_CLIP;
+        }
+        if (style_manager.whiteSpace(el).wrap == false) {
+            flags |= BOX_NOWRAP;
+        }
         const index: u32 = @intCast(self.boxes.items.len);
         try self.boxes.append(self.arena, .{
             .x = x,
@@ -1361,7 +1395,7 @@ const BoxCollector = struct {
             .spans = &.{},
             .spans_len = 0,
             .font_size = font_size,
-            .flags = self.box_flags,
+            .flags = flags,
         });
         try self.segments.append(self.arena, .{
             .box = index,
@@ -1381,15 +1415,27 @@ const BoxCollector = struct {
                 self.italic -= 1;
             }
         }
-        return self.open(.init(content), .{ .box = .{ .style = style, .breaks = breaks, .index = index } });
+        return self.open(.init(content), .{ .box = .{ .style = style, .hidden = parent_hidden, .breaks = breaks, .index = index } });
+    }
+
+    fn isStackedItem(el: *Element, style_manager: *StyleManager) bool {
+        const parent = style_manager.boxParent(el) orelse return false;
+        return switch (style_manager.display(parent)) {
+            .flex, .grid => style_manager.childFlow(parent) == .block,
+            .none, .other => false,
+        };
     }
 
     fn close(self: *BoxCollector, close_with: Close) Error!void {
         switch (close_with) {
             .none => {},
-            .inline_element => |style| self.applyStyle(style, -1),
+            .inline_element => |inline_el| {
+                self.applyStyle(inline_el.style, -1);
+                self.hidden = inline_el.hidden;
+            },
             .box => |b| {
                 self.applyStyle(b.style, -1);
+                self.hidden = b.hidden;
                 try self.endSegment(self.segment());
                 _ = self.segments.pop();
                 if (b.breaks) {
@@ -1418,6 +1464,7 @@ const BoxCollector = struct {
         if (self.italic > 0) flags |= SPAN_ITALIC;
         if (self.link > 0) flags |= SPAN_UNDERLINE | SPAN_HAS_COLOR;
         if (self.mono > 0 or self.pre > 0) flags |= SPAN_MONO;
+        if (self.hidden) flags |= SPAN_HIDDEN;
         return flags;
     }
 
@@ -1554,6 +1601,8 @@ test "browser.screenshot: rust abi matches" {
         .box_font_size = @offsetOf(LpBox, "font_size"),
         .box_flags = @offsetOf(LpBox, "flags"),
         .box_outline = BOX_OUTLINE,
+        .box_clip = BOX_CLIP,
+        .box_nowrap = BOX_NOWRAP,
 
         .opts_size = @sizeOf(LpRenderOpts),
         .opts_align = @alignOf(LpRenderOpts),
@@ -1655,6 +1704,7 @@ test "browser.screenshot: rust abi matches" {
         .span_mono = SPAN_MONO,
         .span_strike = SPAN_STRIKE,
         .span_has_color = SPAN_HAS_COLOR,
+        .span_hidden = SPAN_HIDDEN,
 
         .block_heading = @backingInt(LpBlock.Kind.heading),
         .block_pre = @backingInt(LpBlock.Kind.pre),
@@ -2158,6 +2208,56 @@ test "browser.screenshot: layout boxes sit where the layout puts them" {
     try testing.expectEqual("after", try boxText(boxes[6], arena));
 }
 
+test "browser.screenshot: layout boxes keep visibility:hidden in place, unpainted" {
+    const frame = try testing.createFrame();
+    defer testing.test_session.closeAllPages();
+    _ = try layoutTestBody(frame,
+        \\<div style="visibility: hidden">gone <p style="visibility: visible">back</p></div><p>a <span style="visibility: hidden">b</span> c</p>
+    );
+    const arena = testing.arena_allocator;
+    const boxes = try collectBoxes(arena, .{ .root = frame.document.asNode() }, .{ .width = 400, .mode = .layout, .outline = true }, frame);
+
+    // html, body, div, its visible p, the p
+    try testing.expectEqual(5, boxes.len);
+    try testing.expectEqual(0, boxes[2].flags);
+    try testing.expectEqual(SPAN_HIDDEN, boxes[2].spans[0].flags);
+    try testing.expectEqual(BOX_OUTLINE, boxes[3].flags);
+    try testing.expectEqual("back", try boxText(boxes[3], arena));
+    try testing.expectEqual(0, boxes[3].spans[0].flags);
+
+    // The hidden word keeps its room on the line
+    try testing.expectEqual("a b c", try boxText(boxes[4], arena));
+    try testing.expectEqual(3, boxes[4].spans_len);
+    try testing.expectEqual(0, boxes[4].spans[0].flags);
+    try testing.expectEqual(SPAN_HIDDEN, boxes[4].spans[1].flags);
+    try testing.expectEqual(0, boxes[4].spans[2].flags);
+}
+
+test "browser.screenshot: layout boxes of a one-column grid's inline items" {
+    const frame = try testing.createFrame();
+    defer testing.test_session.closeAllPages();
+    const body = try layoutTestBody(frame,
+        \\<pre><code style="display: grid"><span>one two</span>
+        \\<span>three</span></code></pre>
+    );
+    const arena = testing.arena_allocator;
+    const boxes = try collectBoxes(arena, .{ .root = frame.document.asNode() }, .{ .width = 400, .mode = .layout }, frame);
+
+    // html, body, pre, code, and a box per line, at the row the grid puts it
+    try testing.expectEqual(6, boxes.len);
+    const code = body.firstChild().?.firstChild().?;
+    const first = code.firstChild().?.as(Element);
+    const second = code.lastChild().?.as(Element);
+    try testing.expectEqual("one two", try boxText(boxes[4], arena));
+    try testing.expectEqual(@as(f32, @floatCast(page_layout.boxTop(first, frame))), boxes[4].y);
+    try testing.expectEqual("three", try boxText(boxes[5], arena));
+    try testing.expectEqual(@as(f32, @floatCast(page_layout.boxTop(second, frame))), boxes[5].y);
+    try testing.expectEqual(true, boxes[5].y > boxes[4].y);
+    // A <pre>'s lines break only at their newlines
+    try testing.expectEqual(BOX_NOWRAP, boxes[4].flags);
+    try testing.expectEqual(0, boxes[1].flags);
+}
+
 test "browser.screenshot: layout png" {
     const frame = try testing.createFrame();
     defer testing.test_session.closeAllPages();
@@ -2171,6 +2271,39 @@ test "browser.screenshot: layout png" {
     try testing.expectEqual(true, height > 500);
     try testing.expectEqual(height, std.mem.readInt(u32, aw.written()[20..24], .big));
     try testing.expectEqual(height, try contentHeight(testing.arena_allocator, frame.document.asNode(), 320, .layout, frame));
+}
+
+test "browser.screenshot: layout png draws an img's alt only inside its box" {
+    const frame = try testing.createFrame();
+    defer testing.test_session.closeAllPages();
+    const body = try layoutTestBody(frame, "");
+    const Render = struct {
+        frame: *Frame,
+        body: *Node,
+
+        fn draw(self: @This(), html: []const u8) ![]const u8 {
+            while (self.body.firstChild()) |child| {
+                _ = try self.body.removeChild(child, self.frame);
+            }
+            try Frame.parse.htmlAsChildren(self.frame, self.body, html);
+            var aw: std.Io.Writer.Allocating = .init(testing.arena_allocator);
+            _ = try png(testing.arena_allocator, .{ .root = self.frame.document.asNode() }, .{ .width = 320, .mode = .layout }, &aw.writer, self.frame);
+            return aw.written();
+        }
+    };
+    const render: Render = .{ .frame = frame, .body = body };
+
+    // Too small for a glyph: nothing of the alt is drawn
+    const blank_small = try render.draw("<img style='width: 5px; height: 5px'>");
+    const small = try render.draw("<img alt='Karl Seguin' style='width: 5px; height: 5px'>");
+    try testing.expectEqual(true, std.mem.eql(u8, blank_small, small));
+
+    const blank_big = try render.draw("<img style='width: 200px; height: 40px'>");
+    const big = try render.draw("<img alt='Karl Seguin' style='width: 200px; height: 40px'>");
+    try testing.expectEqual(false, std.mem.eql(u8, blank_big, big));
+
+    const boxes = try collectBoxes(testing.arena_allocator, .{ .root = frame.document.asNode() }, .{ .width = 320, .mode = .layout }, frame);
+    try testing.expectEqual(BOX_CLIP, boxes[boxes.len - 1].flags);
 }
 
 test "browser.screenshot: --render-font faces fill what DejaVu lacks" {

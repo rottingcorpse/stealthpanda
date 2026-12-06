@@ -33,6 +33,7 @@ const properties = @import("css/properties.zig");
 
 const Blob = @import("webapi/Blob.zig");
 const FileList = @import("webapi/FileList.zig");
+const StreamConsumer = @import("webapi/net/body_consume.zig").StreamConsumer;
 const Node = @import("webapi/Node.zig");
 const Element = @import("webapi/Element.zig");
 const EventTarget = @import("webapi/EventTarget.zig");
@@ -76,14 +77,28 @@ session: *Session,
 // a cached lookup on Frame 2. We picked the latter.
 dom_version: usize = 0,
 
+// Parser inserts don't increment dom_version, but they still need to invalidate
+// live collections, so we count them here, and expose the combined counters as
+// collectionVersion().
+parser_inserts: usize = 0,
+
 // Moves for every change that can alter a selector match or cascaded value,
 // non-tree state included, but not for attribute writes no selector reads
 // nor tree changes whose entries the StyleManager dropped itself (see
 // frame/change.zig); validates the StyleManager memo.
 style_version: usize = 0,
 
+// Moves for the changes only getComputedStyle's cascade sees. This moves
+// none of the versions above.
+cascade_version: usize = 0,
+
 // The next Element._style_slot to hand out.
 next_style_slot: u32 = 1,
+
+// The slots of elements that left their document (see
+// StyleManager.releaseSlot), handed out again before next_style_slot grows:
+// the records are indexed by slot and never shrink.
+free_style_slots: std.ArrayList(u32) = .empty,
 
 // Monotonic creation counter for BroadcastChannels in this Page. A postMessage
 // captures the current value so delivery targets only channels that existed
@@ -177,6 +192,9 @@ blob_urls: Blob.UrlMap = .empty,
 
 _file_lists: std.ArrayList(*FileList) = .empty,
 
+// Stream bodies still being read by text(), json() and the like.
+_body_reads: std.DoublyLinkedList = .{},
+
 // Identity tracking for the main world. All main-world contexts in this Page
 // share this, ensuring object identity works across same-origin frames.
 identity: js.Identity,
@@ -220,6 +238,8 @@ input_modifiers: if (lp.build_config.wpt_extensions) @import("frame/user_input.z
 
 // The element the synthetic pointer is currently over
 input_hover_target: ?*Element = null,
+// Shared across frames because a hovered child designates its containing iframe.
+hover_selector_observed: bool = false,
 
 // Touch contact and tap state; see user_input.TouchInput.
 input_touch: @import("frame/user_input.zig").TouchInput = .{},
@@ -270,6 +290,10 @@ replacement: ?*Page = null,
 // transfer.submit(), then the caller needs to handle the failure. If it happens
 // after, then frameErrorCallback does.
 destroying: bool = false,
+
+pub fn collectionVersion(self: *const Page) usize {
+    return self.dom_version +% self.parser_inserts;
+}
 
 // The viewport every consumer should read. The runtime override (set via
 // Emulation.setDeviceMetricsOverride) is stored on the Browser so it persists
@@ -392,6 +416,8 @@ pub fn deinit(self: *Page) void {
         }
     }
     self._file_lists = .empty;
+
+    StreamConsumer.releasePending(self);
 
     const session = self.session;
     lp.metrics.js_heap_size_bytes.observe(session.browser.env.isolate.getHeapStatistics().total_physical_size);
@@ -602,7 +628,7 @@ fn appendFrameExecutions(frame: *Frame, origin: []const u8, arena: Allocator, li
         }
     }
     for (frame.workers.items) |worker| {
-        const wgs = worker._worker_scope._proto;
+        const wgs = worker._worker_scope.?._proto;
         if (wgs.origin) |wo| {
             if (std.mem.eql(u8, wo, origin)) {
                 try list.append(arena, &wgs.js.execution);

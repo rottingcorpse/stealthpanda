@@ -144,13 +144,27 @@ pub const JsApi = struct {
     };
 
     const reflect = Element.Reflect(Style);
-    pub const nonce = reflect.string("nonce");
 
     pub const blocking = bridge.accessor(Style.getBlocking, Style.setBlocking, .{ .ce_reactions = true });
     pub const media = reflect.string("media");
     pub const @"type" = reflect.string("type");
     pub const disabled = bridge.accessor(Style.getDisabled, Style.setDisabled, .{});
     pub const sheet = bridge.accessor(Style.getSheet, null, .{});
+};
+
+pub const Build = struct {
+    pub fn attributeChange(element: *Element, name: String, _: String, frame: *Frame) !void {
+        if (!name.eql(comptime .wrap("media"))) {
+            return;
+        }
+        if (element.as(Style)._sheet) |sheet| {
+            sheet.rulesModified(frame);
+        }
+    }
+
+    pub fn attributeRemove(element: *Element, name: String, frame: *Frame) !void {
+        return attributeChange(element, name, .wrap(""), frame);
+    }
 };
 
 const testing = @import("../../../../testing.zig");

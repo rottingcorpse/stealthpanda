@@ -44,7 +44,7 @@ pub const State = enum {
 };
 
 _state: State,
-_execution: *const Execution,
+_execution: js.ExecutionHandle,
 _reader: ?*ReadableStreamDefaultReader,
 _controller: *ReadableStreamDefaultController,
 /// What the stream errored with, e.g. the `e` of controller.error(e).
@@ -74,7 +74,7 @@ pub fn init(src_: ?UnderlyingSource, strategy_: ?QueueingStrategy, exec: *const 
     const strategy: QueueingStrategy = strategy_ orelse .{};
 
     const self = try exec._factory.create(ReadableStream{
-        ._execution = exec,
+        ._execution = exec.handle(),
         ._state = .readable,
         ._reader = null,
         ._controller = undefined,
@@ -86,7 +86,7 @@ pub fn init(src_: ?UnderlyingSource, strategy_: ?QueueingStrategy, exec: *const 
     if (src_) |src| {
         self._cancel_fn = src.cancel;
         self._pull_fn = src.pull;
-        try self.start(src.start);
+        try self.start(src.start, exec);
     }
 
     return self;
@@ -97,7 +97,7 @@ pub fn init(src_: ?UnderlyingSource, strategy_: ?QueueingStrategy, exec: *const 
 /// nothing, the spec still waits a microtask, but this pulls right away:
 /// Request and clone() read a stream body synchronously, so a pull-only body
 /// has to be filled by then.
-fn start(self: *ReadableStream, start_fn: ?js.Function) !void {
+fn start(self: *ReadableStream, start_fn: ?js.Function, exec: *const Execution) !void {
     // no pull while start() runs, even if it enqueues
     self._starting = true;
     const result = if (start_fn) |f| try f.callRethrow(js.Value, .{self._controller}) else null;
@@ -106,7 +106,7 @@ fn start(self: *ReadableStream, start_fn: ?js.Function) !void {
         return self.onStartFulfilled();
     }
 
-    const local = self._execution.js.local.?;
+    const local = exec.js.local.?;
     const started = if (value.isPromise()) value.toPromise() else try local.resolvePromise(value);
     const then_fn = local.newCallback(onStartFulfilled, self);
     const catch_fn = local.newCallback(onStartRejected, self);
@@ -181,6 +181,8 @@ pub const BodyChunks = enum {
 /// `error.TypeError`. The queue is only consumed once every chunk has
 /// converted, so a rejected body leaves the stream as it was.
 pub fn collectBodyBytes(self: *ReadableStream, arena: std.mem.Allocator, comptime chunks: BodyChunks) ![]const u8 {
+    // The chunks are read in the stream's realm.
+    const context = self._execution.js() orelse return error.TypeError;
     if (self._collected or self.getLocked()) {
         return error.TypeError;
     }
@@ -190,13 +192,13 @@ pub fn collectBodyBytes(self: *ReadableStream, arena: std.mem.Allocator, comptim
     }
 
     var ls: js.Local.Scope = undefined;
-    self._execution.js.localScope(&ls);
+    context.localScope(&ls);
     defer ls.deinit();
     const local = &ls.local;
 
     var buf = std.Io.Writer.Allocating.init(arena);
-    const queue = &self._controller._queue;
-    for (queue.items) |chunk| {
+    var queue = self._controller._queue.iterator();
+    while (queue.next()) |chunk| {
         const value = local.toLocal(chunk);
         switch (chunks) {
             .uint8array => {
@@ -233,7 +235,9 @@ pub fn callPullIfNeeded(self: *ReadableStream) !void {
         return;
     }
 
-    const exec = self._execution;
+    // pull() runs in the stream's realm.
+    const exec = self._execution.get() orelse return;
+
     if (comptime lp.IS_DEBUG) {
         if (exec.js.local == null) {
             log.fatal(.bug, "null context scope", .{ .src = "ReadableStream.callPullIfNeeded", .url = exec.url.* });
@@ -311,7 +315,7 @@ pub fn cancel(self: *ReadableStream, reason: ?js.Value, exec: *const Execution) 
         .readable => {},
         // Chunks still queued: the spec still sees it as readable, so cancel
         // drops them and settles the reader's `closed`.
-        .closed => if (self._controller._queue.items.len == 0) {
+        .closed => if (self._controller._queue.len == 0) {
             return local.resolvePromise({});
         },
         .errored => {
@@ -328,15 +332,11 @@ pub fn cancel(self: *ReadableStream, reason: ?js.Value, exec: *const Execution) 
     self._controller.clearQueue();
     if (self._reader) |reader| reader.streamClosed();
 
-    const result = ReadableStreamDefaultReader.ReadResult{
-        .done = true,
-        .value = .empty,
-    };
-    for (self._controller._pending_reads.items) |r| {
-        local.toLocal(r).resolve("stream cancelled", result);
-        r.release();
+    const pending_reads = self._controller._pending_reads;
+    self._controller._pending_reads = .empty;
+    for (pending_reads.items) |request| {
+        request.close(local, "stream cancelled");
     }
-    self._controller._pending_reads.clearRetainingCapacity();
 
     const cb = self._cancel_fn orelse {
         resolver.resolve("ReadableStream.cancel", {});
@@ -369,7 +369,7 @@ pub fn cancel(self: *ReadableStream, reason: ?js.Value, exec: *const Execution) 
     // The source's cancel returned a promise, wait for it (and then resolve
     // with undefined)
     const wait = try exec.page_arena.create(CancelWait);
-    wait.* = .{ .execution = exec, .resolver = try resolver.persist() };
+    wait.* = .{ .execution = exec.handle(), .resolver = try resolver.persist() };
     const on_fulfilled = local.newCallback(CancelWait.onFulfilled, wait);
     const on_rejected = local.newCallback(CancelWait.onRejected, wait);
     _ = try source_result.toPromise().thenAndCatch(on_fulfilled, on_rejected);
@@ -377,18 +377,20 @@ pub fn cancel(self: *ReadableStream, reason: ?js.Value, exec: *const Execution) 
 }
 
 const CancelWait = struct {
-    execution: *const Execution,
+    execution: js.ExecutionHandle,
     resolver: js.PromiseResolver.Global,
 
     fn onFulfilled(self: *CancelWait) void {
         defer self.resolver.deinit();
-        const local = self.execution.js.local.?;
+        const context = self.execution.js() orelse return;
+        const local = context.local.?;
         local.toLocal(self.resolver).resolve("ReadableStream.cancel", {});
     }
 
     fn onRejected(self: *CancelWait, reason: ?js.Value) void {
         defer self.resolver.deinit();
-        const local = self.execution.js.local.?;
+        const context = self.execution.js() orelse return;
+        const local = context.local.?;
         const resolver = local.toLocal(self.resolver);
         if (reason) |r| {
             resolver.reject("ReadableStream.cancel", r);
@@ -431,18 +433,19 @@ pub fn pipeTo(self: *ReadableStream, destination: *WritableStream, exec: *const 
     return promise;
 }
 
-/// The `{ done, value }` a reader.read() promise resolves with.
-const ReadData = struct {
-    done: bool,
-    value: js.Value,
-};
-
 /// State for an async pipe operation.
 const PipeState = struct {
-    execution: *const Execution,
+    execution: js.ExecutionHandle,
     reader: *ReadableStreamDefaultReader,
     writable: *WritableStream,
     resolver: ?js.PromiseResolver.Global,
+    steps: ReadableStreamDefaultReader.ReadSteps = .{
+        .chunk = onChunk,
+        .close = onClose,
+        .@"error" = onError,
+    },
+    // the chunk read, written a microtask later; null once the stream is done
+    chunk: ?js.Value.Global = null,
 
     fn startPipe(
         stream: *ReadableStream,
@@ -453,38 +456,46 @@ const PipeState = struct {
         const reader = try stream.getReader(exec);
         const state = try exec.page_arena.create(PipeState);
         state.* = .{
-            .execution = exec,
+            .execution = exec.handle(),
             .reader = reader,
             .writable = writable,
             .resolver = resolver,
         };
-        try state.pumpRead();
+        try state.pumpRead(exec);
     }
 
-    fn pumpRead(state: *PipeState) !void {
-        const exec = state.execution;
-        const local = exec.js.local.?;
-
-        // Call reader.read() which returns a Promise
-        const read_promise = try state.reader.read(exec);
-
-        // Create JS callback functions for .then() and .catch()
-        const then_fn = local.newCallback(onReadFulfilled, state);
-        const catch_fn = local.newCallback(onReadRejected, state);
-
-        _ = read_promise.thenAndCatch(then_fn, catch_fn) catch {
-            state.finish(local);
-        };
+    fn pumpRead(state: *PipeState, exec: *const Execution) !void {
+        try state.reader.readSteps(&state.steps, exec.js.local.?);
     }
 
-    fn onReadFulfilled(self: *PipeState, data_: ?ReadData) void {
-        const exec = self.execution;
-        const local = exec.js.local.?;
-        const data = data_ orelse {
-            return self.finish(local);
-        };
+    // The steps can run before readSteps returns. The write still waits for a
+    // microtask, as it did behind a read() promise.
+    fn onChunk(steps: *ReadableStreamDefaultReader.ReadSteps, chunk: js.Value) void {
+        const self: *PipeState = @fieldParentPtr("steps", steps);
+        self.chunk = chunk.persist() catch return self.finish(chunk.local);
+        self.queueWrite(chunk.local);
+    }
 
-        if (data.done) {
+    fn onClose(steps: *ReadableStreamDefaultReader.ReadSteps) void {
+        const self: *PipeState = @fieldParentPtr("steps", steps);
+        const context = self.execution.js() orelse return;
+        self.queueWrite(context.local.?);
+    }
+
+    fn onError(steps: *ReadableStreamDefaultReader.ReadSteps, reason: js.Value) void {
+        const self: *PipeState = @fieldParentPtr("steps", steps);
+        self.finish(reason.local);
+    }
+
+    fn queueWrite(self: *PipeState, local: *const js.Local) void {
+        const context = self.execution.js() orelse return;
+        context.queueMicrotaskFunc(local.newCallback(write, self));
+    }
+
+    fn write(self: *PipeState) void {
+        const exec = self.execution.get() orelse return;
+        const local = exec.js.local.?;
+        const chunk = self.chunk orelse {
             // Stream is finished, close the writable side
             self.writable.closeStream(exec) catch {};
             self.reader.releaseLock();
@@ -492,20 +503,18 @@ const PipeState = struct {
                 local.toLocal(r).resolve("pipeTo complete", {});
             }
             return;
-        }
+        };
+        self.chunk = null;
+        defer chunk.release();
 
-        self.writable.writeChunk(data.value, exec) catch {
+        self.writable.writeChunk(local.toLocal(chunk), exec) catch {
             return self.finish(local);
         };
 
         // Continue reading the next chunk
-        self.pumpRead() catch {
+        self.pumpRead(exec) catch {
             self.finish(local);
         };
-    }
-
-    fn onReadRejected(self: *PipeState) void {
-        self.finish(self.execution.js.local.?);
     }
 
     fn finish(self: *PipeState, local: *const js.Local) void {
@@ -528,7 +537,7 @@ pub fn tee(self: *ReadableStream, exec: *const Execution) ![2]*ReadableStream {
     const reader = try self.getReader(exec);
     const state = try exec.page_arena.create(TeeState);
     state.* = .{
-        .execution = exec,
+        .execution = exec.handle(),
         .source = self,
         .reader = reader,
         .branches = .{
@@ -559,12 +568,19 @@ pub fn tee(self: *ReadableStream, exec: *const Execution) ![2]*ReadableStream {
 /// that's cancelled stops receiving chunks; the source is only cancelled once
 /// both branches are, with the two reasons as the cancel reason.
 const TeeState = struct {
-    execution: *const Execution,
+    execution: js.ExecutionHandle,
     source: *ReadableStream,
     reader: *ReadableStreamDefaultReader,
     branches: [2]Branch,
     reading: bool = false,
     read_again: bool = false,
+    steps: ReadableStreamDefaultReader.ReadSteps = .{
+        .chunk = onChunk,
+        .close = onCloseSteps,
+        .@"error" = onErrorSteps,
+    },
+    // the chunk read, handed to the branches a microtask later
+    chunk: ?js.Value.Global = null,
     /// each branch returns the same promise, which is settled only once both
     // branches are cancelled (or the source closes / errors).
     cancel_resolver: ?js.PromiseResolver.Global = null,
@@ -582,38 +598,58 @@ const TeeState = struct {
         }
         self.reading = true;
 
-        const local = self.execution.js.local.?;
-        const read_promise = self.reader.read(self.execution) catch |err| {
-            log.warn(.js, "tee read", .{ .err = err });
-            self.reading = false;
-            return;
-        };
-        const then_fn = local.newCallback(onReadFulfilled, self);
-        const catch_fn = local.newCallback(onReadRejected, self);
-        _ = read_promise.thenAndCatch(then_fn, catch_fn) catch |err| {
+        const context = self.execution.js() orelse return;
+        self.reader.readSteps(&self.steps, context.local.?) catch |err| {
             log.warn(.js, "tee read", .{ .err = err });
             self.reading = false;
         };
     }
 
-    fn onReadFulfilled(self: *TeeState, data_: ?ReadData) void {
-        const data = data_ orelse return self.onClose();
-        if (data.done) {
-            return self.onClose();
-        }
+    // As in the spec, the branches get the chunk a microtask later.
+    fn onChunk(steps: *ReadableStreamDefaultReader.ReadSteps, chunk: js.Value) void {
+        const self: *TeeState = @fieldParentPtr("steps", steps);
+        const context = self.execution.js() orelse return;
+        self.chunk = chunk.persist() catch |err| {
+            log.warn(.js, "tee read", .{ .err = err });
+            self.reading = false;
+            return;
+        };
+        context.queueMicrotaskFunc(chunk.local.newCallback(enqueueChunk, self));
+    }
+
+    fn enqueueChunk(self: *TeeState) void {
+        const chunk = self.chunk orelse return;
+        self.chunk = null;
+        defer chunk.release();
+        const context = self.execution.js() orelse return;
+        const value = context.local.?.toLocal(chunk);
 
         // Chunk steps: both branches get the same value (the default tee doesn't
         // clone). An enqueue can run page JS that cancels a branch, so check each as we go.
         self.read_again = false;
         for (&self.branches) |*branch| {
             if (branch.cancelled) continue;
-            branch.stream._controller.enqueueValue(data.value) catch {};
+            branch.stream._controller.enqueueValue(value) catch {};
         }
         self.reading = false;
 
         if (self.read_again) {
             self.pull();
         }
+    }
+
+    fn onCloseSteps(steps: *ReadableStreamDefaultReader.ReadSteps) void {
+        const self: *TeeState = @fieldParentPtr("steps", steps);
+        self.onClose();
+    }
+
+    fn onErrorSteps(steps: *ReadableStreamDefaultReader.ReadSteps, reason: js.Value) void {
+        const self: *TeeState = @fieldParentPtr("steps", steps);
+        self.reading = false;
+        for (&self.branches) |*branch| {
+            branch.stream._controller.doError(reason) catch {};
+        }
+        self.settleCancel();
     }
 
     fn onClose(self: *TeeState) void {
@@ -625,17 +661,6 @@ const TeeState = struct {
         self.settleCancel();
     }
 
-    fn onReadRejected(self: *TeeState) void {
-        self.reading = false;
-
-        const local = self.execution.js.local.?;
-        const reason: ?js.Value = if (self.source._stored_error) |stored| local.toLocal(stored) else null;
-        for (&self.branches) |*branch| {
-            branch.stream._controller.doError(reason) catch {};
-        }
-        self.settleCancel();
-    }
-
     /// The source closed or errored: a branch cancel still waiting on the
     /// other branch resolves.
     fn settleCancel(self: *TeeState) void {
@@ -643,11 +668,13 @@ const TeeState = struct {
             return;
         }
         const resolver = self.cancel_resolver orelse return;
-        self.execution.js.local.?.toLocal(resolver).resolve("tee cancel", {});
+        const context = self.execution.js() orelse return;
+        context.local.?.toLocal(resolver).resolve("tee cancel", {});
     }
 
     fn cancelPromise(self: *TeeState) !js.PromiseResolver {
-        const local = self.execution.js.local.?;
+        const context = self.execution.js() orelse return error.InvalidStateError;
+        const local = context.local.?;
         if (self.cancel_resolver) |r| {
             return local.toLocal(r);
         }
@@ -676,7 +703,7 @@ const TeeState = struct {
     }
 
     fn cancelSource(self: *TeeState, resolver: js.PromiseResolver) void {
-        const exec = self.execution;
+        const exec = self.execution.get() orelse return;
         const local = exec.js.local.?;
 
         const no_reason: js.Value = .{ .local = local, .handle = local.isolate.initUndefined() };

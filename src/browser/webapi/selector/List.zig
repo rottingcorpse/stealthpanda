@@ -299,15 +299,24 @@ fn findIdSelector(selector: *const Selector.Selector) ?IdAnchor {
 
 pub fn matches(node: *Node, selector: Selector.Selector, scope: *Node, nth: ?*NthCache, frame: *Frame) bool {
     const el = node.is(Node.Element) orelse return false;
+    return matchSides(el, selector, scope, nth, frame) == .both;
+}
 
+/// `matches`, telling where it failed: the rightmost compound, or what's
+/// left of it, which depends on the element alone and not on that compound.
+pub const Sides = enum { both, subject_failed, left_failed };
+
+pub fn matchSides(el: *Node.Element, selector: Selector.Selector, scope: *Node, nth: ?*NthCache, frame: *Frame) Sides {
     if (!matchesCompound(el, selector.rightmost(), scope, nth, frame)) {
-        return false;
+        return .subject_failed;
     }
     if (selector.segments().len == 0) {
-        return true;
+        return .both;
     }
-
-    return matchSegments(node, selector, selector.segments().len - 1, null, scope, nth, frame);
+    if (matchSegments(el.asNode(), selector, selector.segments().len - 1, null, scope, nth, frame)) {
+        return .both;
+    }
+    return .left_failed;
 }
 
 // Match segments backward, with support for backtracking on subsequent_sibling
@@ -446,7 +455,7 @@ fn matchNextSibling(node: *Node, compound: Selector.Compound, scope: *Node, nth:
 
 fn matchesCompound(el: *Node.Element, compound: Selector.Compound, scope: *Node, nth: ?*NthCache, frame: *Frame) bool {
     // For compound selectors, ALL parts must match
-    for (compound.parts) |part| {
+    for (compound.parts) |*part| {
         if (!matchesPart(el, part, scope, nth, frame)) {
             return false;
         }
@@ -455,8 +464,8 @@ fn matchesCompound(el: *Node.Element, compound: Selector.Compound, scope: *Node,
 }
 
 /// As this changes, we need to review Parser.neverMatches to make sure it's still in sync.
-fn matchesPart(el: *Node.Element, part: Part, scope: *Node, nth: ?*NthCache, frame: *Frame) bool {
-    switch (part) {
+fn matchesPart(el: *Node.Element, part: *const Part, scope: *Node, nth: ?*NthCache, frame: *Frame) bool {
+    switch (part.*) {
         .id => |id| {
             const element_id = el.getAttributeInterned("id") orelse return false;
             return std.mem.eql(u8, element_id, id);
@@ -496,7 +505,7 @@ fn matchesTagName(el: *Node.Element, lower: []const u8) bool {
     return std.ascii.eqlIgnoreCase(el.getLocalName(), lower);
 }
 
-fn matchesAttribute(el: *Node.Element, attr: Selector.Attribute) bool {
+fn matchesAttribute(el: *Node.Element, attr: *const Selector.Attribute) bool {
     // Attribute names match ASCII case-insensitively on HTML elements (both
     // sides lowercased) and case-sensitively on foreign elements, whose
     // attributes are stored as written.
@@ -528,7 +537,7 @@ fn contains(haystack: []const u8, needle: []const u8) bool {
 
 /// Whether an attribute holding `value` matches `attr`, on an HTML element
 /// or a foreign one.
-pub fn matchesAttributeValue(value: []const u8, attr: Selector.Attribute, html: bool) bool {
+pub fn matchesAttributeValue(value: []const u8, attr: *const Selector.Attribute, html: bool) bool {
     const case_insensitive = switch (attr.value_case) {
         .sensitive => false,
         .insensitive => true,
@@ -672,11 +681,34 @@ fn isDefault(el: *Node.Element, frame: *Frame) bool {
     return form.getDefaultButton(frame) == el;
 }
 
+// A pointer inside a subframe also designates its containing iframe in the
+// parent document. Within each document, :hover follows flat-tree ancestry.
+fn isHovered(node: *Node, frame: *Frame) bool {
+    // Even a negative match can now be part of a cached style.
+    frame.page.hover_selector_observed = true;
+    var target = frame.page.input_hover_target orelse return false;
+    const document = node.ownerDocument(frame) orelse return false;
+    var owner = target.ownerFrame(frame) orelse return false;
+    while (owner.document != document) {
+        const iframe = owner.iframe orelse return false;
+        target = iframe.asElement();
+        owner = owner.parent orelse return false;
+    }
+    var current: ?*Node = target.asNode();
+    while (current) |ancestor| : (current = ancestor.flatTreeParent(owner)) {
+        if (ancestor == node) return true;
+    }
+    return false;
+}
+
 fn matchesPseudoClass(el: *Node.Element, pseudo: Selector.PseudoClass, scope: *Node, nth: ?*NthCache, frame: *Frame) bool {
     const node = el.asNode();
     switch (pseudo) {
         // State pseudo-classes
-        .modal => return false,
+        .modal => {
+            const dialog = el.is(Node.Element.Html.Dialog) orelse return false;
+            return dialog.isModal(frame);
+        },
         .popover_open => return @import("../element/popover.zig").isOpen(el, frame),
         .checked => {
             if (el.is(Node.Element.Html.Input)) |input| {
@@ -703,13 +735,19 @@ fn matchesPseudoClass(el: *Node.Element, pseudo: Selector.PseudoClass, scope: *N
 
         // Form validation
         .valid => {
-            if (el.is(Node.Element.Html.Form) != null or el.is(Node.Element.Html.FieldSet) != null) {
+            if (el.is(Node.Element.Html.Form)) |form| {
+                return !formHasInvalidControl(form, frame);
+            }
+            if (el.is(Node.Element.Html.FieldSet) != null) {
                 return !hasInvalidDescendant(node, frame);
             }
             return ValidityState.isValid(el, frame) orelse false;
         },
         .invalid => {
-            if (el.is(Node.Element.Html.Form) != null or el.is(Node.Element.Html.FieldSet) != null) {
+            if (el.is(Node.Element.Html.Form)) |form| {
+                return formHasInvalidControl(form, frame);
+            }
+            if (el.is(Node.Element.Html.FieldSet) != null) {
                 return hasInvalidDescendant(node, frame);
             }
             return ValidityState.isValid(el, frame) == false;
@@ -724,7 +762,7 @@ fn matchesPseudoClass(el: *Node.Element, pseudo: Selector.PseudoClass, scope: *N
         .default => return isDefault(el, frame),
 
         // User interaction
-        .hover => return false,
+        .hover => return isHovered(node, frame),
         .active => return false,
         .focus => {
             const doc = node.ownerDocument(frame) orelse return false;
@@ -746,7 +784,7 @@ fn matchesPseudoClass(el: *Node.Element, pseudo: Selector.PseudoClass, scope: *N
             if (tag != .a and tag != .area) return false;
             return el.hasAttributeInterned("href");
         },
-        .visited => return false,
+        .visited, .host => return false,
         .target => {
             const element_id = el.getAttributeInterned("id") orelse return false;
             const doc = node.ownerDocument(frame) orelse return false;
@@ -885,6 +923,18 @@ fn matchesPseudoClass(el: *Node.Element, pseudo: Selector.PseudoClass, scope: *N
             return false;
         },
     }
+}
+
+// A form owns its controls anywhere in the document - an element with a
+// form=<id> attribute belongs to the form even outside the form's subtree -
+// so :valid/:invalid on a form must walk its control iterator, not its
+// descendants. This also skips descendants owned by a *different* form.
+fn formHasInvalidControl(form: *Node.Element.Html.Form, frame: *Frame) bool {
+    var it = form.iterator(.{}, frame);
+    while (it.next()) |control| {
+        if (ValidityState.isValid(control, frame) == false) return true;
+    }
+    return false;
 }
 
 fn hasInvalidDescendant(parent: *Node, frame: *Frame) bool {
@@ -1194,18 +1244,26 @@ fn getTypeIndexFromEnd(el: *Node.Element, nth: ?*NthCache) usize {
 }
 
 fn matchesNthPattern(index: usize, pattern: Selector.NthPattern) bool {
-    const a = pattern.a;
-    const b = pattern.b;
+    // An index or a coefficient beyond half the i32 range never matches.
+    const max = std.math.maxInt(i32) / 2;
+    const min = @divTrunc(std.math.minInt(i32), 2);
+    if (index > max or pattern.a > max or pattern.a < min or pattern.b > max or pattern.b < min) {
+        return false;
+    }
+
+    // Enlarge to make sure subtraction below won't overflow.
+    const a: i64 = pattern.a;
+    const b: i64 = pattern.b;
+    const index_i: i64 = @intCast(index);
 
     // Special case: a=0 means we're matching a specific index
     if (a == 0) {
-        return @as(i32, @intCast(index)) == b;
+        return index_i == b;
     }
 
     // For an+b pattern, we need to find if there's an integer n >= 0
     // such that an + b = index
     // Rearranging: n = (index - b) / a
-    const index_i = @as(i32, @intCast(index));
     const diff = index_i - b;
 
     // Check if (index - b) is divisible by a
@@ -1364,4 +1422,39 @@ test "Selector.List: contains" {
     try testing.expectEqual(false, contains("c", "c1"));
     try testing.expectEqual(false, contains("", "c"));
     try testing.expectEqual(false, contains("scrolled", "c1"));
+}
+
+test "Selector.List: matchesNthPattern" {
+    try testing.expectEqual(true, matchesNthPattern(3, .{ .a = 2, .b = 1 }));
+    try testing.expectEqual(false, matchesNthPattern(4, .{ .a = 2, .b = 1 }));
+    try testing.expectEqual(true, matchesNthPattern(2, .{ .a = -1, .b = 3 }));
+    try testing.expectEqual(false, matchesNthPattern(4, .{ .a = -1, .b = 3 }));
+    try testing.expectEqual(true, matchesNthPattern(5, .{ .a = 0, .b = 5 }));
+    try testing.expectEqual(true, matchesNthPattern(1, .{ .a = 1, .b = -5 }));
+
+    // The edges of the i32 range, and of the half of it that can match
+    const max = std.math.maxInt(i32);
+    const min = std.math.minInt(i32);
+    const half_max = max / 2;
+    const half_min = @divTrunc(min, 2);
+    const coefficients = [_]i32{ min, min + 1, half_min - 1, half_min, half_min + 1, -3, -2, -1, 0, 1, 2, 3, half_max - 1, half_max, half_max + 1, max - 1, max };
+    const indexes = [_]usize{ 0, 1, 2, 3, half_max - 1, half_max, half_max + 1, max, @as(usize, max) + 1, std.math.maxInt(usize) };
+
+    for (coefficients) |a| {
+        for (coefficients) |b| {
+            for (indexes) |index| {
+                const in_range = index <= half_max and a >= half_min and a <= half_max and b >= half_min and b <= half_max;
+                // Is there an n >= 0 with a*n + b == index?
+                const expected = in_range and blk: {
+                    const offset = @as(i128, index) - b;
+                    if (a == 0) {
+                        break :blk offset == 0;
+                    }
+                    const n = @divFloor(offset, a);
+                    break :blk n >= 0 and n * a == offset;
+                };
+                try testing.expectEqual(expected, matchesNthPattern(index, .{ .a = a, .b = b }));
+            }
+        }
+    }
 }

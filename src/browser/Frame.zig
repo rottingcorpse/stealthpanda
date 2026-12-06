@@ -40,7 +40,6 @@ const css_charset = @import("css/charset.zig");
 const referrer = @import("referrer.zig");
 const Blob = @import("webapi/Blob.zig");
 const FormData = @import("webapi/net/FormData.zig");
-const FileList = @import("webapi/FileList.zig");
 const MediaQueryList = @import("webapi/css/MediaQueryList.zig");
 const Node = @import("webapi/Node.zig");
 const Event = @import("webapi/Event.zig");
@@ -124,10 +123,6 @@ _parse_mode: enum { document, fragment, document_write } = .document,
 // inserted into a document
 _fragment_scripts_runnable: bool = false,
 
-// FileLists owned by `<input type=file>` elements. Each holds refs on its
-// File objects (reference counted via their Blob proto); released at teardown.
-_file_lists: std.ArrayList(*FileList) = .empty,
-
 // List of Documents which called document.open() and potentially need to have
 // the parser freed.
 _script_created_parser_docs: std.ArrayList(*Document) = .empty,
@@ -156,8 +151,8 @@ _http_owner: HttpClient.Owner,
 
 // List of active live ranges (for mutation updates per DOM spec)
 _live_ranges: std.DoublyLinkedList = .{},
-// Live NodeIterators for the DOM pre-removing steps. Iterators are
-// factory-allocated (frame lifetime) and never unlinked.
+// Live NodeIterators for the DOM pre-removing steps. An iterator unlinks
+// itself when it is collected.
 _live_node_iterators: std.DoublyLinkedList = .{},
 
 // List of open BroadcastChannels, used to route postMessage between same-named
@@ -171,6 +166,7 @@ _message_ports: std.DoublyLinkedList = .{},
 _resize: observers.Resize = .{},
 _mutation: observers.Mutation = .{},
 _intersection: observers.Intersection = .{},
+_rendering: observers.Rendering = .{},
 
 _css_animations: css_animations.State = .{},
 
@@ -419,11 +415,11 @@ pub fn init(self: *Frame, frame_id: u32, page: *Page, opts: InitOpts) !void {
     }
 
     const window_template = Window{
-        ._frame = self,
+        ._frame = undefined,
         ._proto = undefined,
         ._document = self.document,
         ._location = undefined,
-        ._history = .{ ._frame = self },
+        ._history = .{ ._frame = undefined },
         ._performance = try .init(factory, page_arena),
         ._screen = screen,
         ._visual_viewport = visual_viewport,
@@ -438,7 +434,7 @@ pub fn init(self: *Frame, frame_id: u32, page: *Page, opts: InitOpts) !void {
     } else {
         self.window = try factory.eventTarget(window_template);
     }
-    self.window._cross_origin_wrapper = .{ .window = self.window };
+    self.window._cross_origin_wrapper = .init(self.window);
 
     self._http_owner = GlobalScope.initHttpOwner(.{ .frame = self });
 
@@ -458,6 +454,8 @@ pub fn init(self: *Frame, frame_id: u32, page: *Page, opts: InitOpts) !void {
     errdefer browser.env.destroyContext(self.js);
     self.main_js = self.js;
     self.window._performance.attach(self.js);
+    self.window._frame = self.handle();
+    self.window._history._frame = self.window._frame;
 
     const location = try Location.init("about:blank", self);
     // We're holding a reference in Zig-side.
@@ -527,9 +525,9 @@ pub fn deinit(self: *Frame) void {
         container.detach();
     }
 
-    if (self._queued_navigation) |qn| {
-        qn.release();
-    }
+    // The parent's load isn't completed for it, as cancelling would: when we
+    // still have a navigation queued here, the parent is being torn down too.
+    _ = self.dropQueuedNavigation();
 
     while (self._message_ports.first) |node| {
         const port: *MessagePort = @alignCast(@fieldParentPtr("_node", node));
@@ -539,12 +537,6 @@ pub fn deinit(self: *Frame) void {
     {
         // Release all objects we're referencing
         page.revokeBlobUrlsFor(self._frame_id);
-
-        for (self._file_lists.items) |file_list| {
-            for (file_list._files) |file| {
-                file._proto.releaseRef(page);
-            }
-        }
 
         observers.deinit(self, page);
 
@@ -587,6 +579,16 @@ pub fn deinit(self: *Frame) void {
     self._local_arena.release();
 }
 
+pub fn handle(self: *const Frame) JS.FrameHandle {
+    return .{ .anchor = self.main_js.anchor };
+}
+
+// The frame of the window that opened `window`, while it has one.
+fn openerFrame(window: *const Window) ?*Frame {
+    const opener = window._opener orelse return null;
+    return opener._frame.get();
+}
+
 // Frees what local_arena holds. For Zig code that runs outside a JS call
 // (CDP, fetch), where no Caller resets it.
 pub fn resetLocalArena(self: *Frame) void {
@@ -595,6 +597,9 @@ pub fn resetLocalArena(self: *Frame) void {
 
 pub fn viewportChanged(self: *Frame) void {
     self._style_manager.viewportChanged();
+    observers.intersectionViewportMoved(self);
+    // A box sized by the viewport resizes with it
+    observers.scheduleResizeChecks(self);
     var i: usize = 0;
     while (i < self._media_query_lists.items.len) : (i += 1) {
         self._media_query_lists.items[i].viewportChanged();
@@ -803,11 +808,11 @@ pub fn navigate(self: *Frame, request_url: [:0]const u8, opts: NavigateOpts) !vo
                 // creator's policy container, including the referrer policy
                 self.referrer_policy = parent.referrer_policy;
             }
-        } else if (self.window._opener) |opener| {
-            self.origin = opener._frame.origin;
+        } else if (openerFrame(self.window)) |opener| {
+            self.origin = opener.origin;
             if (is_about_blank) {
-                self.inherited_base_url = opener._frame.base();
-                self.referrer_policy = opener._frame.referrer_policy;
+                self.inherited_base_url = opener.base();
+                self.referrer_policy = opener.referrer_policy;
             }
         } else {
             self.origin = null;
@@ -1065,7 +1070,17 @@ fn scheduleNavigationWithArena(originator: *Frame, arena: *lp.Arena, request_url
     const target = switch (nt) {
         .form, .anchor => |p| p,
         .script => |p| p orelse originator,
-        .iframe => |iframe| iframe._window.?._frame, // only an frame with existing content (i.e. a window) can be navigated
+        // Only a `Frame` with existing content can be navigated.
+        .iframe => |iframe| blk: {
+            if (iframe._window) |window| {
+                if (window._frame.get()) |frame| {
+                    break :blk frame;
+                }
+            }
+            // don't defer this, the caller is responsible for freeing it on error
+            arena.release();
+            return;
+        },
     };
 
     // The competing navigation, if any, is queued on the target, which isn't
@@ -1526,13 +1541,9 @@ fn loadEventsAborted(self: *const Frame) bool {
 }
 
 pub fn cancelQueuedNavigation(self: *Frame) void {
-    const qn = self._queued_navigation orelse return;
-    const queued = self.page.queued_navigation;
-    if (std.mem.findScalar(*Frame, queued.items, self)) |idx| {
-        _ = queued.swapRemove(idx);
+    if (self.dropQueuedNavigation() == false) {
+        return;
     }
-    qn.release();
-    self._queued_navigation = null;
 
     // Our own load is aborted and the replacement that would have completed it
     // is now gone, so _documentIsComplete will never reach the parent. Release
@@ -1540,6 +1551,20 @@ pub fn cancelQueuedNavigation(self: *Frame) void {
     if (self.document._load_aborted) {
         self.releaseParentLoadDelay();
     }
+}
+
+// Releases the queued navigation, if there's one, and takes us out of the
+// page's queue. The batch that the session is going through can still list us:
+// it skips a frame that has no navigation.
+fn dropQueuedNavigation(self: *Frame) bool {
+    const qn = self._queued_navigation orelse return false;
+    self._queued_navigation = null;
+    const queued = self.page.queued_navigation;
+    if (std.mem.findScalar(*Frame, queued.items, self)) |idx| {
+        _ = queued.swapRemove(idx);
+    }
+    qn.release();
+    return true;
 }
 
 // Stop delaying the parent's load event without dispatching the iframe
@@ -2020,47 +2045,28 @@ fn processBody(self: *Frame, transfer: *HttpClient.Transfer, body: []const u8) !
                 self._parse_state = .{ .html = .{ .xml = true } };
             },
             .application_json, .text_javascript, .text_css, .text_plain, .text_markdown => {
-                var arr: std.ArrayList(u8) = .empty;
-                // The parser drops a newline right after <pre>; this one
-                // keeps a body that starts with a newline intact.
-                try arr.appendSlice(self.page_arena, "<html><head><meta charset=\"utf-8\"></head><body><pre>\n");
-                self._parse_state = .{ .text = arr };
+                // Plain text decodes with its BOM, else the Content-Type
+                // charset, else UTF-8.
+                const label = Mime.bomCharset(body) orelse mime.explicitCharset();
+                self.charset = if (h5e.EncodingInfo.forLabel(label)) |info| info.name() else "UTF-8";
+                self._parse_state = .text;
             },
             .image_jpeg, .image_gif, .image_png, .image_webp => {
-                self._parse_state = .{ .image = .empty };
+                self._parse_state = .image;
             },
-            else => self._parse_state = .{ .raw = .empty },
+            else => self._parse_state = .raw,
         }
     }
 
     switch (self._parse_state) {
-        .html => {},
-        .text => |*buf| {
-            // The payload is text, not markup: `&` has to be escaped too, or
-            // the parser turns a literal "&#9733;" in the body into a star.
-            var v = body;
-            while (v.len > 0) {
-                const index = std.mem.findAnyPos(u8, v, 0, &.{ '<', '>', '&' }) orelse {
-                    return buf.appendSlice(self.page_arena, v);
-                };
-                try buf.appendSlice(self.page_arena, v[0..index]);
-                switch (v[index]) {
-                    '<' => try buf.appendSlice(self.page_arena, "&lt;"),
-                    '>' => try buf.appendSlice(self.page_arena, "&gt;"),
-                    '&' => try buf.appendSlice(self.page_arena, "&amp;"),
-                    else => unreachable,
-                }
-                v = v[index + 1 ..];
-            }
-        },
-        .raw, .image => |*buf| try buf.appendSlice(self.page_arena, body),
+        .html, .text, .raw, .image => {},
         .download => |*download| download.feed(body) catch {
             // Like Chrome, a failed download doesn't fail the navigation:
             // report it canceled, then let `done` commit the same empty
             // document a finished download gets (see `.raw`). The partial
             // file stays on disk for now.
             download.cancel();
-            self._parse_state = .{ .raw = .empty };
+            self._parse_state = .raw;
         },
         .pre => unreachable,
         .complete => unreachable,
@@ -2144,14 +2150,36 @@ fn frameDone(self: *Frame, body: []const u8) !void {
                 self._script_manager.staticScriptsDone();
             }
         },
-        .text => |*buf| {
-            try buf.appendSlice(self.page_arena, "</pre></body></html>");
-            parser.parse(buf.items);
+        .text => {
+            const allocator = parse_arena.allocator();
+            const encoding = h5e.EncodingInfo.forLabel(self.charset) orelse h5e.EncodingInfo.utf8();
+            const text = try h5e.validUtf8(allocator, encoding, body);
+
+            var html: std.ArrayList(u8) = .empty;
+            // The parser drops a newline right after <pre>; this one
+            // keeps a body that starts with a newline intact.
+            try html.appendSlice(allocator, "<html><head><meta charset=\"utf-8\"></head><body><pre>\n");
+            // The payload is text, not markup: `&` has to be escaped too, or
+            // the parser turns a literal "&#9733;" in the body into a star.
+            var v = text;
+            while (std.mem.findAny(u8, v, "<>&")) |index| {
+                try html.appendSlice(allocator, v[0..index]);
+                try html.appendSlice(allocator, switch (v[index]) {
+                    '<' => "&lt;",
+                    '>' => "&gt;",
+                    '&' => "&amp;",
+                    else => unreachable,
+                });
+                v = v[index + 1 ..];
+            }
+            try html.appendSlice(allocator, v);
+            try html.appendSlice(allocator, "</pre></body></html>");
+            parser.parse(html.items);
             self._parse_state = .complete;
             self.documentIsComplete();
         },
-        .image => |buf| {
-            self._parse_state = .{ .raw_done = buf.items };
+        .image => {
+            self._parse_state = .raw_done;
 
             // Use empty an HTML containing the image.
             const html = try std.mem.concat(parse_arena.allocator(), u8, &.{
@@ -2162,8 +2190,8 @@ fn frameDone(self: *Frame, body: []const u8) !void {
             parser.parse(html);
             self.documentIsComplete();
         },
-        .raw => |buf| {
-            self._parse_state = .{ .raw_done = buf.items };
+        .raw => {
+            self._parse_state = .raw_done;
 
             // Use empty an empty HTML document.
             parser.parse("<html><head><meta charset=\"utf-8\"></head><body></body></html>");
@@ -2173,7 +2201,7 @@ fn frameDone(self: *Frame, body: []const u8) !void {
             // Received a response without a body like: https://httpbin.io/status/200
             // We assume we have received an OK status (checked in Client.headerCallback)
             // so we load a blank document to navigate away from any prior frame.
-            self._parse_state = .{ .complete = {} };
+            self._parse_state = .complete;
 
             // Use empty an empty HTML document.
             parser.parse("<html><head><meta charset=\"utf-8\"></head><body></body></html>");
@@ -2404,6 +2432,7 @@ pub fn iframeAddedCallback(self: *Frame, iframe: *IFrame) !void {
     new_frame._http_owner.block_all = !loading;
     iframe._window = new_frame.window;
     errdefer iframe._window = null;
+    try new_frame.window.setName(iframe.asElement().getName() orelse "", self);
 
     // on first load, dispatch frame_created event
     self._session.notification.dispatch(.frame_child_frame_created, &.{
@@ -2649,11 +2678,6 @@ pub fn performance(self: *Frame) *Performance {
     return self.window._performance;
 }
 
-// Tracks a file input's FileList so its File refs are released at teardown.
-pub fn trackFileList(self: *Frame, file_list: *FileList) !void {
-    try self._file_lists.append(self.page_arena, file_list);
-}
-
 pub const QueuedEvent = struct {
     kind: Kind,
     element: *Element.Html,
@@ -2888,7 +2912,8 @@ pub fn loadExternalStylesheet(self: *Frame, link: *Element.Html.Link, href: []co
 // https://html.spec.whatwg.org/multipage/iframe-embed-object.html#iframe-load-event-steps
 // A document.open() from within this event mutes the element's later loads.
 fn fireIFrameLoad(self: *Frame, iframe: *IFrame) !void {
-    const child_doc = if (iframe._window) |w| w._frame.document else null;
+    const child = if (iframe._window) |w| w._frame.get() else null;
+    const child_doc = if (child) |f| f.document else null;
     if (child_doc) |doc| {
         if (doc._mute_iframe_load) return;
         doc._iframe_load_in_progress = true;
@@ -3239,6 +3264,9 @@ pub fn removeNode(self: *Frame, parent: *Node, child: *Node, opts: RemoveNodeOpt
         // both the list and the rebuild belong to the element's frame, which is
         // the one holding the sheet in its cascade.
         const sheet_owner = el.ownerFrame(self);
+        if (sheet_owner) |owner| {
+            owner._style_manager.releaseSlot(el);
+        }
         if (el.is(Element.Html.Style)) |style| {
             if (style._sheet) |sheet| {
                 removeStyleSheet(sheet_owner, sheet);
@@ -3892,14 +3920,16 @@ fn nodeIsReady(self: *Frame, comptime from_parser: bool, node: *Node) !void {
 const ParseState = union(enum) {
     pre,
     complete,
+    text,
+    // image, raw and raw_done used to buffer the data, but we didn't use it.
+    // It could be re-introduced later.
+    image,
+    raw,
+    raw_done,
     err: anyerror,
     html: struct {
         xml: bool = false,
     },
-    text: std.ArrayList(u8),
-    image: std.ArrayList(u8),
-    raw: std.ArrayList(u8),
-    raw_done: []const u8,
     download: Download,
 
     fn deinit(self: *ParseState, _: *Frame) void {
@@ -4616,6 +4646,36 @@ test "Frame: document.open cancels the queued navigation without reviving load" 
     try testing.expectEqual("", try (try ls.local.exec("events.join('|')", null)).toStringSlice());
 }
 
+test "Frame: a root navigation takes its descendants' queued navigations with it" {
+    // replaced right away, and once the response arrives
+    inline for (.{ "about:blank", "/src/browser/tests/hi.html?next" }) |target| {
+        const page = try testing.pageTest("hi.html", .{});
+        defer page.close();
+        {
+            const frame = page.frame().?;
+            var ls: JS.Local.Scope = undefined;
+            frame.js.localScope(&ls);
+            defer ls.deinit();
+            try ls.local.eval(
+                \\const iframe = document.createElement('iframe');
+                \\document.body.appendChild(iframe);
+                \\iframe.src = 'about:blank';
+                \\location.assign('
+            ++ target ++ "');", null);
+            try testing.expect(frame.child_frames.items[0]._queued_navigation != null);
+            try testing.expectEqual(2, frame.page.queued_navigation.items.len);
+        }
+
+        var runner = testing.test_session.runner(.{});
+        try runner.waitForFrame(page.frame_id, 2000, .{ .until = .done });
+
+        const frame = page.frame().?;
+        try testing.expect(std.mem.endsWith(u8, frame.url, target));
+        try testing.expectEqual(0, frame.child_frames.items.len);
+        try testing.expectEqual(0, frame.page.queued_navigation.items.len);
+    }
+}
+
 test "Frame: document.open after inline navigation does not restart the parser" {
     const page = try testing.pageTest("fixtures/navigation_open.html", .{});
     defer page.close();
@@ -4795,6 +4855,30 @@ test "Frame: 401" {
     try testing.expectEqual("<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body><pre>No</pre></body></html>", buf.written());
 }
 
+test "Frame: plain text decodes with the Content-Type charset" {
+    var page = try testing.pageTest("latin1.txt", .{});
+    defer page.close();
+
+    const frame = page.frame().?;
+    var buf = std.Io.Writer.Allocating.init(testing.allocator);
+    defer buf.deinit();
+    try @import("dump.zig").root(frame.document, .{}, &buf.writer, frame);
+    try testing.expectEqual("<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body><pre>café &amp; &lt;b&gt;</pre></body></html>", buf.written());
+    try testing.expectEqual("windows-1252", frame.charset);
+}
+
+test "Frame: plain text decodes with its BOM" {
+    var page = try testing.pageTest("utf16le.txt", .{});
+    defer page.close();
+
+    const frame = page.frame().?;
+    var buf = std.Io.Writer.Allocating.init(testing.allocator);
+    defer buf.deinit();
+    try @import("dump.zig").root(frame.document, .{}, &buf.writer, frame);
+    try testing.expectEqual("<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body><pre>café&lt;</pre></body></html>", buf.written());
+    try testing.expectEqual("UTF-16LE", frame.charset);
+}
+
 test "Frame: scriptAddedCallback does not run a module when termination is pending" {
     const frame = try testing.createFrame();
     defer testing.test_session.closeAllPages();
@@ -4843,4 +4927,59 @@ test "Frame: iframeAddedCallback does not create a frame when termination is pen
     try frame.iframeAddedCallback(iframe);
     try testing.expectEqual(contexts_before, env.contexts.items.len);
     try testing.expectEqual(false, iframe._executed);
+}
+
+fn testRangesAndNodeIteratorsCollected(discard_script: []const u8) !void {
+    const page = try testing.pageTest("hi.html", .{});
+    defer page.close();
+    const frame = page.frame().?;
+
+    {
+        var ls: JS.Local.Scope = undefined;
+        frame.js.localScope(&ls);
+        defer ls.deinit();
+        try ls.local.eval(discard_script, null);
+    }
+
+    // The discarded frame keeps its context, and its document can still be
+    // mutated through it, which walks these lists.
+    const discarded = frame.page.closed_frames.items[0];
+    try testing.expect(discarded._live_ranges.first != null);
+    try testing.expect(discarded._live_node_iterators.first != null);
+
+    // Not env.memoryPressureNotification: it skips small heaps.
+    const isolate = testing.test_session.browser.env.isolate;
+    for (0..3) |_| {
+        isolate.memoryPressureNotification(.critical);
+    }
+
+    try testing.expectEqual(null, discarded._live_ranges.first);
+    try testing.expectEqual(null, discarded._live_node_iterators.first);
+}
+
+test "Frame: ranges and node iterators collected after their iframe was removed" {
+    try testRangesAndNodeIteratorsCollected(
+        \\const iframe = document.createElement('iframe');
+        \\document.body.appendChild(iframe);
+        \\iframe.contentWindow.eval(`
+        \\  for (let i = 0; i < 20; i++) {
+        \\    document.createRange();
+        \\    document.createNodeIterator(document);
+        \\  }
+        \\`);
+        \\iframe.remove();
+    );
+}
+
+test "Frame: ranges and node iterators collected after their popup was closed" {
+    try testRangesAndNodeIteratorsCollected(
+        \\const popup = window.open();
+        \\popup.eval(`
+        \\  for (let i = 0; i < 20; i++) {
+        \\    document.createRange();
+        \\    document.createNodeIterator(document);
+        \\  }
+        \\`);
+        \\popup.close();
+    );
 }

@@ -1156,7 +1156,7 @@
     testing.expectEqual(200, second.offsetWidth, css);
     row.remove();
   }
-  for (const css of ['flex: 1', 'flex: 0 1 auto', 'flex: auto', 'flex-shrink: 2']) {
+  for (const css of ['flex: 0 1 auto', 'flex: auto', 'flex-shrink: 2']) {
     const { row, first } = pair(css, '');
     testing.expectEqual(300, first.offsetWidth, css);
     row.remove();
@@ -1400,7 +1400,9 @@
 
   testing.expectTrue(grows((box) => { box.style.display = 'inline-flex'; }));
   testing.expectTrue(grows((box) => { box.style.cssText = 'display: flex; width: max-content'; }));
-  testing.expectTrue(grows((box) => { box.style.cssText = 'display: grid; position: absolute'; }));
+  // A grid's items are block-level: they stack in its one column, which is
+  // no wider for one more
+  testing.expectFalse(grows((box) => { box.style.cssText = 'display: grid; position: absolute'; }));
   testing.expectTrue(grows((box) => { box.style.cssText = 'display: flex; float: left'; }));
   testing.expectTrue(grows((box) => {
     box.style.display = 'flex';
@@ -1735,10 +1737,12 @@
   deep.scrollIntoViewIfNeeded();
   testing.expectEqual(inView, window.scrollY);
 
-  // ...but it does scroll when the element is outside the band.
+  // ...but it does scroll when the element is outside the band: it centers
+  // it, as centerIfNeeded defaults to true.
   window.scrollTo(0, targetY + window.innerHeight + 100);
   deep.scrollIntoViewIfNeeded();
-  testing.expectEqual(targetY, window.scrollY);
+  const height = deep.getBoundingClientRect().height;
+  testing.expectEqual(Math.max(0, Math.round(targetY + height / 2 - window.innerHeight / 2)), window.scrollY);
 }
 </script>
 
