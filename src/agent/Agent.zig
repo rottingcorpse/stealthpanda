@@ -67,7 +67,7 @@ const default_system_prompt = browser_tools.driver_guidance ++
     \\Agent-specific behavior:
     \\- Call a tool for every browser action. NEVER claim you performed an
     \\  action, visited a page, or saw content without the corresponding tool
-    \\  call. If a task needs a capability Lightpanda lacks (images, PDFs,
+    \\  call. If a task needs a capability StealthPanda lacks (images, PDFs,
     \\  audio), say so rather than improvising.
     \\- Verify before answering: when a task asks for a specific value, ranked
     \\  list, or comparison, and your first source is ambiguous, incomplete,
@@ -650,7 +650,7 @@ fn gotoStart(self: *Agent, url: [:0]const u8) bool {
 }
 
 /// Print single-line cumulative token usage to stderr, so wrappers driving
-/// `lightpanda agent --task ...` can capture per-task cost by `grep`-ing the
+/// `stealthpanda agent --task ...` can capture per-task cost by `grep`-ing the
 /// `$usage` prefix. Stable key=value format:
 ///   $usage prompt=N completion=N total=N cached=N cache_creation=N
 /// Fields emit 0 when the provider didn't report them.

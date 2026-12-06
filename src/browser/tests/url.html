@@ -1353,9 +1353,9 @@
     const searchParams = url.searchParams;
     testing.expectEqual(0, searchParams.size);
 
-    url.href = 'https://lightpanda.io?over=9000&light=panda';
-    testing.expectEqual('https://lightpanda.io/?over=9000&light=panda', url.href);
-    testing.expectEqual('lightpanda.io', url.host);
+    url.href = 'https://stealthpanda.io?over=9000&light=panda';
+    testing.expectEqual('https://stealthpanda.io/?over=9000&light=panda', url.href);
+    testing.expectEqual('stealthpanda.io', url.host);
     testing.expectEqual(2, searchParams.size);
     testing.expectEqual('9000', searchParams.get('over'));
     testing.expectEqual('panda', searchParams.get('light'));

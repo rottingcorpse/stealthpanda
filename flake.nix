@@ -89,7 +89,7 @@
 
           # This build pipeline (V8 mainly) is very unhappy without an FHS-compliant env.
           fhs = pkgs.buildFHSEnv {
-            name = "lightpanda-devShell";
+            name = "stealthpanda-devShell";
             multiArch = true;
             multiPkgs = pkgs: (v8BuildDeps pkgs);
             targetPkgs =
@@ -102,7 +102,7 @@
               ];
           };
 
-          lightpanda = pkgs.callPackage ./nix/package.nix {
+          stealthpanda = pkgs.callPackage ./nix/package.nix {
             inherit craneLib;
             buildInputs = (buildDeps pkgs) ++ (with pkgs; [ zig ]);
             src = ./.;
@@ -114,8 +114,8 @@
           devShells.default = fhs.env;
 
           packages = {
-            inherit lightpanda;
-            default = lightpanda;
+            inherit stealthpanda;
+            default = stealthpanda;
           };
 
           apps = {

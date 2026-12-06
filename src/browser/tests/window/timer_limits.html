@@ -27,7 +27,7 @@
   } catch (e) {
     threw = true;
   }
-  testing.diverges("Lightpanda caps live intervals at 2048, Chrome has no limit", () => {
+  testing.diverges("StealthPanda caps live intervals at 2048, Chrome has no limit", () => {
     testing.expectEqual(true, threw);
     testing.expectEqual(2048, intervals.length);
   });

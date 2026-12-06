@@ -1,7 +1,6 @@
 name: completion-test
 
 env:
-  LIGHTPANDA_DISABLE_TELEMETRY: true
 
 # The generated script comes from the CLI tables, so only run when they,
 # the generator or the harness change.

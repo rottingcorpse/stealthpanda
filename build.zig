@@ -103,7 +103,7 @@ pub fn build(b: *Build) !void {
     const orderfile = b.option([]const u8, "orderfile", "Linker script packing hot sections, e.g. orderfile/lightpanda.ld (Linux/LLD release builds)");
 
     const version = resolveVersion(b);
-    std.debug.print("Lightpanda {f}\n", .{version});
+    std.debug.print("StealthPanda {f}\n", .{version});
 
     const version_string = b.fmt("{f}", .{version});
     const version_encoded = std.mem.replaceOwned(u8, b.allocator, version_string, "+", "%2B") catch @panic("OOM");
@@ -211,7 +211,7 @@ pub fn build(b: *Build) !void {
 
     {
         // browser
-        const exe = addExe(b, exe_config, "lightpanda", "lightpanda_exe_check", "src/main.zig");
+        const exe = addExe(b, exe_config, "stealthpanda", "stealthpanda_exe_check", "src/main.zig");
         b.installArtifact(exe);
 
         const run_cmd = b.addRunArtifact(exe);
@@ -227,7 +227,7 @@ pub fn build(b: *Build) !void {
 
     {
         // snapshot creator
-        const exe = addExe(b, exe_config, "lightpanda-snapshot-creator", "snapshot_creator_check", "src/main_snapshot_creator.zig");
+        const exe = addExe(b, exe_config, "stealthpanda-snapshot-creator", "snapshot_creator_check", "src/main_snapshot_creator.zig");
         extras_step.dependOn(&b.addInstallArtifact(exe, .{}).step);
 
         const run_cmd = b.addRunArtifact(exe);
@@ -238,7 +238,7 @@ pub fn build(b: *Build) !void {
 
     {
         // fixture server, for opening src/browser/tests in another browser
-        const exe = addExe(b, exe_config, "lightpanda-test-server", "test_server_check", "src/main_test_server.zig");
+        const exe = addExe(b, exe_config, "stealthpanda-test-server", "test_server_check", "src/main_test_server.zig");
         const run_cmd = b.addRunArtifact(exe);
         // fixtures are served relative to the cwd
         run_cmd.setCwd(b.path("."));
@@ -306,7 +306,7 @@ const ExeConfig = struct {
 /// A `zig build <name>` step that runs `src/main_<name>.zig` with an output
 /// directory and installs what it writes to `zig-out/<name>`.
 fn addGenerator(b: *Build, config: ExeConfig, comptime name: []const u8, description: []const u8) void {
-    const exe = addExe(b, config, "lightpanda-" ++ name, name ++ "_check", "src/main_" ++ name ++ ".zig");
+    const exe = addExe(b, config, "stealthpanda-" ++ name, name ++ "_check", "src/main_" ++ name ++ ".zig");
     const run_cmd = b.addRunArtifact(exe);
     const out_dir = run_cmd.addOutputDirectoryArg2(name, .{});
     const install = b.addInstallDirectory(.{

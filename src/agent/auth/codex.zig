@@ -36,7 +36,7 @@ const device_token_url = issuer ++ "/api/accounts/deviceauth/token";
 const verify_url = issuer ++ "/codex/device";
 /// Redirect URI used only in the device-flow token exchange body (never hit).
 const device_redirect_uri = issuer ++ "/deviceauth/callback";
-const user_agent = "lightpanda";
+const user_agent = "stealthpanda";
 const poll_margin_ms: u64 = 3000;
 const cancel_slice_ms: u64 = 200;
 
@@ -162,7 +162,7 @@ fn deviceLogin(allocator: std.mem.Allocator, interrupt: ?*zenai.http.Interrupt) 
     const interval_ms: u64 = @as(u64, dc.interval) * std.time.ms_per_s;
 
     std.debug.print(
-        "\nTo authorize Lightpanda with your ChatGPT subscription:\n  1. Open {s}\n  2. Enter the code: {s}\n\nWaiting for authorization...\n",
+        "\nTo authorize StealthPanda with your ChatGPT subscription:\n  1. Open {s}\n  2. Enter the code: {s}\n\nWaiting for authorization...\n",
         .{ verify_url, dc.user_code },
     );
 

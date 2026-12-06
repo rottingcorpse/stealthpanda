@@ -147,7 +147,7 @@ pub fn write(self: *const Metrics, writer: *std.Io.Writer) void {
 
 fn _write(self: *const Metrics, writer: *std.Io.Writer) !void {
     try writer.print(
-        "# HELP build_info Lightpanda build information\n" ++
+        "# HELP build_info StealthPanda build information\n" ++
             "# TYPE build_info gauge\nbuild_info{{version=\"{s}\"}} 1\n",
         .{lp.build_config.version},
     );

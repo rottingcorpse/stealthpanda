@@ -13,7 +13,7 @@
 set -u
 
 cd "$(dirname "$0")/.."
-LP="$PWD/zig-out/bin/lightpanda"
+LP="$PWD/zig-out/bin/stealthpanda"
 CHROME=~/stealthpanda/instruments/chrome-linux64/chrome
 INSTR=~/stealthpanda/instruments
 CAP="$PWD/docs/stealthpanda/captures"
@@ -32,7 +32,7 @@ echo "${BOLD}stealth-check [$TAG]${OFF}"
 
 # --- freshness: the binary must be newer than every source file ----------
 if [ ! -x "$LP" ]; then
-  echo "${RED}no zig-out/bin/lightpanda — run make build first${OFF}"; exit 2
+  echo "${RED}no zig-out/bin/stealthpanda — run make build first${OFF}"; exit 2
 fi
 newest_src=$(find src build.zig -type f -newer "$LP" 2>/dev/null | head -1)
 if [ -n "$newest_src" ]; then

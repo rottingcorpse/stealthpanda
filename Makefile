@@ -98,11 +98,27 @@ ifeq ($(OS)_$(ARCH),linux_x86_64)
 	@printf "\033[32mShared V8 ready: %s\033[0m\n" "$(V8_SO_CACHE)"
 endif
 
-## Build v8 snapshot
+## Build v8 snapshot.
+## STEALTHPANDA: cached. The snapshot blob encodes the built-in JS surface
+## (src/browser minus tests) plus the prebuilt V8 archive, toolchain and
+## flags. When none of those change, reuse the previous blob instead of
+## paying for a full release compile + snapshot run (~15-20 min here).
+## Bump the "fast-v1" tag if this recipe's flag set changes. Safety net:
+## the full test suite and the vectors run exercise the built-in surface.
 build-v8-snapshot:
-	@printf "\033[36mBuilding v8 snapshot (release safe)...\033[0m\n"
-	@$(ZIG) build $(ZIGFLAGS) -Doptimize=fast snapshot_creator -- src/snapshot.bin || (printf "\033[31mBuild ERROR\033[0m\n"; exit 1;)
-	@printf "\033[32mBuild OK\033[0m\n"
+	@hash=$$( { find src/browser -name '*.zig' -not -path 'src/browser/tests/*' -print0 | sort -z | xargs -0 cat; \
+		cat .lp-cache/prebuilt-v8/*/*.a 2>/dev/null; \
+		zig version; printf '%s' "$(ZIGFLAGS)"; printf 'fast-v1'; } | sha256sum | cut -c1-16 ); \
+	mkdir -p .lp-cache/snapshots; \
+	if [ -f .lp-cache/snapshots/$$hash.bin ]; then \
+		printf "\033[36mReusing cached v8 snapshot ($$hash)\033[0m\n"; \
+		cp .lp-cache/snapshots/$$hash.bin src/snapshot.bin; \
+	else \
+		printf "\033[36mBuilding v8 snapshot (release safe)...\033[0m\n"; \
+		$(ZIG) build $(ZIGFLAGS) -Doptimize=fast snapshot_creator -- src/snapshot.bin || (printf "\033[31mBuild ERROR\033[0m\n"; exit 1); \
+		cp src/snapshot.bin .lp-cache/snapshots/$$hash.bin; \
+		printf "\033[32mBuild OK (snapshot cached as $$hash)\033[0m\n"; \
+	fi
 
 ## Build in release-fast mode
 build: build-v8-snapshot
@@ -119,12 +135,12 @@ build-dev:
 ## Run the server in release mode
 run: build
 	@printf "\033[36mRunning...\033[0m\n"
-	@./zig-out/bin/lightpanda || (printf "\033[31mRun ERROR\033[0m\n"; exit 1;)
+	@./zig-out/bin/stealthpanda || (printf "\033[31mRun ERROR\033[0m\n"; exit 1;)
 
 ## Run the server in debug mode
 run-debug: build-dev
 	@printf "\033[36mRunning...\033[0m\n"
-	@./zig-out/bin/lightpanda || (printf "\033[31mRun ERROR\033[0m\n"; exit 1;)
+	@./zig-out/bin/stealthpanda || (printf "\033[31mRun ERROR\033[0m\n"; exit 1;)
 
 test:
 	TEST_FILTER="$(or $(F),$(TEST_FILTER))" $(ZIG) build $(ZIGFLAGS) test -freference-trace
@@ -136,7 +152,7 @@ fmt:
 
 ## Test the generated Bash completion script (COMPLETION_BASH=/bin/bash)
 test-completion-bash: build-dev
-	@COMPLETION_BASH="$(COMPLETION_BASH)" $(COMPLETION_BASH) tests/completion-bash.sh ./zig-out/bin/lightpanda
+	@COMPLETION_BASH="$(COMPLETION_BASH)" $(COMPLETION_BASH) tests/completion-bash.sh ./zig-out/bin/stealthpanda
 
 ## Run unit tests under kcov, report in zig-out/coverage/index.html (F= filters)
 coverage:
@@ -153,7 +169,7 @@ end2end:
 ## without one only the deterministic layer runs. See ../demo/agent/README.md.
 test-agent:
 	@test -d ../demo
-	@test -x zig-out/bin/lightpanda || $(MAKE) build ZIGFLAGS="$(ZIGFLAGS)"
+	@test -x zig-out/bin/stealthpanda || $(MAKE) build ZIGFLAGS="$(ZIGFLAGS)"
 	@cd ../demo && ./agent/run.sh $(LAYER)
 
 ## Remove build artifacts (keeps .lp-cache/ and zig-pkg/ — slow to re-fetch)

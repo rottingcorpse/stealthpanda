@@ -27,8 +27,9 @@ browser claims to be and what it answers:
   every observable — navigator, client hints, headers, CDP, canvas,
   WebGL, audio, CSSOM, workers, iframes
 - **measured parity with real Chrome**: the oracle reports zero
-  divergent probes; the audit suite scores 103/103 where real Chrome
-  on the same host scores 92/100; the window exposes exactly Chrome's
+  divergent probes; the audit suite scores 107/107 on BladeBro v4.9.1
+  (re-run 2026-12-06, post-merge + rebrand) where real Chrome on the
+  same host scores 92/100; the window exposes exactly Chrome's
   259 `SVG*`/`HTML*`/`CSS*`/`WebGL*` classes with none missing and
   none extra
 - **cost-neutral**: the layer adds classes to the V8 snapshot and a

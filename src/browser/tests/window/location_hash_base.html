@@ -17,7 +17,7 @@
     // Same origin, other path: if the setter resolved against the base, the
     // fragment navigation would become a real navigation to this directory.
     const base_url = new URL('support/', page_url).href;
-    // Insert first, then set href: Lightpanda only updates the base URL from
+    // Insert first, then set href: StealthPanda only updates the base URL from
     // the href setter of a connected <base>.
     const base = document.createElement('base');
     document.head.appendChild(base);

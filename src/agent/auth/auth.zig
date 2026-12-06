@@ -37,7 +37,7 @@ pub fn nowMs() i64 {
 /// Resolve the app data dir into `arena`, for callers without an `App` (the
 /// store wrappers, `--list-models`). Null when no home is resolvable.
 pub fn dataDir(arena: std.mem.Allocator) ?[]const u8 {
-    return lp.App.getAppDataDir(arena, "lightpanda") catch null;
+    return lp.App.getAppDataDir(arena, "stealthpanda") catch null;
 }
 
 /// An OAuth credential set. `account_id` is a provider-specific extra (Codex's

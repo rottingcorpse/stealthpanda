@@ -1117,10 +1117,10 @@ pub fn buildJSONVersionResponse(app: *const App, ws_url: []const u8) ![]const u8
         "}}";
     const stock_body_format =
         "{{" ++
-        "\"Browser\": \"Lightpanda/1.0\", " ++
+        "\"Browser\": \"StealthPanda/1.0\", " ++
         "\"Protocol-Version\": \"1.3\", " ++
-        "\"User-Agent\": \"Lightpanda/1.0\", " ++
-        "\"Lightpanda-Version\": \"" ++ lp.build_config.version ++ "\", " ++
+        "\"User-Agent\": \"StealthPanda/1.0\", " ++
+        "\"StealthPanda-Version\": \"" ++ lp.build_config.version ++ "\", " ++
         "\"webSocketDebuggerUrl\": {f}" ++
         "}}";
     // A unix socket path is user input: escape it.

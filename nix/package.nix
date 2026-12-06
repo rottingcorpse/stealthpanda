@@ -102,9 +102,9 @@ let
 
       ${lib.optionalString stdenv.isLinux ''
         # Zig's ELF binaries don't carry nix's glibc interpreter path by default
-        patchelf --set-interpreter "$(cat "$NIX_CC/nix-support/dynamic-linker")" zig-out/bin/lightpanda-snapshot-creator
+        patchelf --set-interpreter "$(cat "$NIX_CC/nix-support/dynamic-linker")" zig-out/bin/stealthpanda-snapshot-creator
       ''}
-      ./zig-out/bin/lightpanda-snapshot-creator snapshot.bin
+      ./zig-out/bin/stealthpanda-snapshot-creator snapshot.bin
 
       runHook postBuild
     '';
@@ -120,7 +120,7 @@ let
   };
 in
 mkZigDerivation {
-  pname = "lightpanda";
+  pname = "stealthpanda";
   version = "${version}-nix";
 
   nativeBuildInputs = lib.optionals stdenv.isLinux [ pkgs.autoPatchelfHook ];
@@ -145,16 +145,16 @@ mkZigDerivation {
     runHook preInstall
 
     mkdir -p $out/bin
-    cp zig-out/bin/lightpanda $out/bin/lightpanda
+    cp zig-out/bin/stealthpanda $out/bin/stealthpanda
 
     runHook postInstall
   '';
 
   meta = {
     description = "Headless browser designed for AI and automation";
-    homepage = "https://lightpanda.io";
+    homepage = "https://github.com/rottingcorpse/stealthpanda";
     license = lib.licenses.agpl3Only;
-    mainProgram = "lightpanda";
+    mainProgram = "stealthpanda";
     platforms = [
       "x86_64-linux"
       "aarch64-linux"

@@ -1178,7 +1178,7 @@ pub const HttpHeaders = struct {
     // STEALTHPANDA: stock lightpanda values, restored verbatim when the
     // identity layer is stood down (internal test suite; see
     // stealth/identity.zig `enabled`). `lp` is the file-scope import.
-    const lp_user_agent_base: [:0]const u8 = "Lightpanda/1.0";
+    const lp_user_agent_base: [:0]const u8 = "StealthPanda/1.0";
 
     fn activeUserAgentBase() [:0]const u8 {
         return if (stealth.enabled) user_agent_base else lp_user_agent_base;
@@ -1192,7 +1192,7 @@ pub const HttpHeaders = struct {
 
     /// Stock single-brand table (test builds).
     pub const lp_brands = [_]Brand{
-        .{ .brand = "Lightpanda", .version = "1", .full_version = lp.build_config.version },
+        .{ .brand = "StealthPanda", .version = "1", .full_version = lp.build_config.version },
     };
 
     /// Source of truth for client-hints brand data. Both the Sec-Ch-Ua
@@ -1226,8 +1226,8 @@ pub const HttpHeaders = struct {
 
     // STEALTHPANDA: stock header strings (single Lightpanda brand), for the
     // stood-down test identity.
-    const lp_sec_ch_ua: [:0]const u8 = "\"Lightpanda\";v=\"1\"";
-    const lp_sec_ch_ua_full_version_list: [:0]const u8 = "\"Lightpanda\";v=\"" ++ lp_brands[0].full_version ++ "\"";
+    const lp_sec_ch_ua: [:0]const u8 = "\"StealthPanda\";v=\"1\"";
+    const lp_sec_ch_ua_full_version_list: [:0]const u8 = "\"StealthPanda\";v=\"" ++ lp_brands[0].full_version ++ "\"";
 
     pub fn activeSecChUa() [:0]const u8 {
         return if (stealth.enabled) sec_ch_ua else lp_sec_ch_ua;
@@ -1248,7 +1248,7 @@ pub const HttpHeaders = struct {
     // the signed-exchange suffix).
     pub const navigation_accept: [:0]const u8 = "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7";
 
-    user_agent: [:0]const u8, // User agent value (e.g. "Lightpanda/1.0")
+    user_agent: [:0]const u8, // User agent value (e.g. "StealthPanda/1.0")
 
     proxy_bearer_header: ?[:0]const u8,
 
@@ -1447,7 +1447,7 @@ pub fn parseArgs(allocator: Allocator, proc_args: std.process.Args) !Config {
     if (command == .run) {
         const run = command.run;
         if (run.script_file == null) {
-            log.fatal(.app, "missing script file", .{ .hint = "usage: lightpanda run <script.js | ->" });
+            log.fatal(.app, "missing script file", .{ .hint = "usage: stealthpanda run <script.js | ->" });
             return error.MissingArgument;
         }
         // run's fields are a strict subset of Agent's (compile error otherwise).
@@ -1478,7 +1478,7 @@ pub fn parseArgs(allocator: Allocator, proc_args: std.process.Args) !Config {
     }
 
     if (command == .fetch and command.fetch.url.items.len == 0) {
-        log.fatal(.app, "missing URL", .{ .hint = "usage: lightpanda fetch <url>... [OPTIONS]" });
+        log.fatal(.app, "missing URL", .{ .hint = "usage: stealthpanda fetch <url>... [OPTIONS]" });
         return error.MissingArgument;
     }
 
@@ -1760,7 +1760,7 @@ test "Config: parseArgs tells a url from a misspelt command" {
 }
 
 test "Config: validateUserAgent" {
-    try validateUserAgent("Lightpanda/1.0");
+    try validateUserAgent("StealthPanda/1.0");
     try std.testing.expectError(error.Reserved, validateUserAgent("mozilla/1.0"));
     try std.testing.expectError(error.Reserved, validateUserAgent("Mozilla/5.0"));
     try std.testing.expectError(error.NonPrintable, validateUserAgent("bad\x01ua"));

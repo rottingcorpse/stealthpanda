@@ -17,8 +17,8 @@ pub fn isDisabled() bool {
     // browser that phones home on every page load is both a privacy leak
     // and wire-visible traffic (observed: POST telemetry.lightpanda.io/v2
     // during every page load, /tmp/incap2-serve.log). Opt back in with
-    // LIGHTPANDA_ENABLE_TELEMETRY=1.
-    if (std.c.getenv("LIGHTPANDA_ENABLE_TELEMETRY") != null) return false;
+    // STEALTHPANDA_ENABLE_TELEMETRY=1.
+    if (std.c.getenv("STEALTHPANDA_ENABLE_TELEMETRY") != null) return false;
     return true;
 }
 
@@ -256,11 +256,11 @@ test "telemetry: McpClient.fromName" {
 
 test "telemetry: always disabled in debug builds" {
     // Must be disabled regardless of environment variable.
-    _ = unsetenv(@constCast("LIGHTPANDA_DISABLE_TELEMETRY"));
+    _ = unsetenv(@constCast("STEALTHPANDA_ENABLE_TELEMETRY"));
     try testing.expectEqual(true, isDisabled());
 
-    _ = setenv(@constCast("LIGHTPANDA_DISABLE_TELEMETRY"), @constCast(""), 0);
-    defer _ = unsetenv(@constCast("LIGHTPANDA_DISABLE_TELEMETRY"));
+    _ = setenv(@constCast("STEALTHPANDA_ENABLE_TELEMETRY"), @constCast(""), 0);
+    defer _ = unsetenv(@constCast("STEALTHPANDA_ENABLE_TELEMETRY"));
     try testing.expectEqual(true, isDisabled());
 
     const FailingProvider = struct {

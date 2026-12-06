@@ -5763,7 +5763,7 @@ test "HttpClient: Transfer.setHeader replaces by case-insensitive name" {
 
     var transfer = testTransfer(arena);
 
-    try transfer.setHeader("User-Agent", "Lightpanda/1.0", .{});
+    try transfer.setHeader("User-Agent", "StealthPanda/1.0", .{});
     try transfer.setHeader("X-Twice", "a", .{});
 
     // force a duplicated value manually
@@ -5863,7 +5863,7 @@ test "HttpClient: Transfer header layering" {
 
     var transfer = testTransfer(arena);
 
-    try transfer.setHeader("User-Agent", "Lightpanda/1.0", .{});
+    try transfer.setHeader("User-Agent", "StealthPanda/1.0", .{});
     try transfer.setHeader("Sec-Ch-Ua", "\"Lightpanda\";v=\"1\"", .{ .source = .fixed });
     try transfer.setHeader("If-None-Match", "\"author-etag\"", .{ .source = .author });
 
@@ -5878,7 +5878,7 @@ test "HttpClient: Transfer header layering" {
 
     // an invalid User-Agent never enters the list
     try transfer.setHeader("user-agent", "Mozilla/5.0", .{ .source = .author });
-    try testing.expectEqual("Lightpanda/1.0", transfer.findRequestHeader("user-agent").?);
+    try testing.expectEqual("StealthPanda/1.0", transfer.findRequestHeader("user-agent").?);
 
     // a valid author User-Agent replaces the default
     try transfer.setHeader("User-Agent", "MyBot/2.0", .{ .source = .author });

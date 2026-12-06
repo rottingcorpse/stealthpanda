@@ -135,21 +135,21 @@ pub const extra_tools = [_]McpTool{
         .name = "session_new",
         .title = "Create an isolated browser session",
         .annotations = .{ .destructiveHint = false, .idempotentHint = true, .openWorldHint = false },
-        .description = "Create a new isolated browser session (its own page, cookies and memory) and return its id. Use it to give a separate agent its own browsing context, or to obtain an id to share. Pass that id back as the `Mcp-Session-Id` header to route calls to it. Needs the HTTP transport (`lightpanda mcp --port <PORT>`); over stdio only the `default` session exists and this call returns an error.",
+        .description = "Create a new isolated browser session (its own page, cookies and memory) and return its id. Use it to give a separate agent its own browsing context, or to obtain an id to share. Pass that id back as the `Mcp-Session-Id` header to route calls to it. Needs the HTTP transport (`stealthpanda mcp --port <PORT>`); over stdio only the `default` session exists and this call returns an error.",
         .inputSchema = session_new_schema,
     },
     .{
         .name = "session_list",
         .title = "List browser sessions",
         .annotations = read_only,
-        .description = "List the active browser sessions with their id and current URL. The `default` session always exists. Needs the HTTP transport (`lightpanda mcp --port <PORT>`); over stdio only the `default` session exists and this call returns an error.",
+        .description = "List the active browser sessions with their id and current URL. The `default` session always exists. Needs the HTTP transport (`stealthpanda mcp --port <PORT>`); over stdio only the `default` session exists and this call returns an error.",
         .inputSchema = browser_tools.minify("{ \"type\": \"object\", \"properties\": {} }"),
     },
     .{
         .name = "session_close",
         .title = "Close a browser session",
         .annotations = .{ .openWorldHint = false },
-        .description = "Close a browser session, freeing its page and memory. The `default` session cannot be closed. Needs the HTTP transport (`lightpanda mcp --port <PORT>`); over stdio only the `default` session exists and this call returns an error.",
+        .description = "Close a browser session, freeing its page and memory. The `default` session cannot be closed. Needs the HTTP transport (`stealthpanda mcp --port <PORT>`); over stdio only the `default` session exists and this call returns an error.",
         .inputSchema = session_id_schema,
     },
 };
@@ -292,7 +292,7 @@ fn dispatchBrowserTool(
 }
 
 fn sendToolResult(server: *Server, id: std.json.Value, result: browser_tools.ToolResult) !void {
-    const meta: ?protocol.ResultMeta = if (result.search_engine) |engine| .{ .@"io.lightpanda/searchEngine" = engine } else null;
+    const meta: ?protocol.ResultMeta = if (result.search_engine) |engine| .{ .@"io.stealthpanda/searchEngine" = engine } else null;
     if (result.image) |image| {
         const Content = struct { protocol.ImageContent(lp.screenshot.Prepared), protocol.TextContent([]const u8) };
         return server.sendResult(id, protocol.CallToolResult(Content){
@@ -671,7 +671,7 @@ test "MCP - a search result names its engine in _meta" {
     try sendToolResult(server, .{ .integer = 1 }, .{ .text = "1. **a** — https://a.test", .search_engine = "brave" });
     try testing.expectJson(.{ .id = 1, .result = .{
         .content = &.{.{ .type = "text", .text = "1. **a** — https://a.test" }},
-        ._meta = .{ .@"io.lightpanda/searchEngine" = "brave" },
+        ._meta = .{ .@"io.stealthpanda/searchEngine" = "brave" },
     } }, out.written());
 
     out.clearRetainingCapacity();

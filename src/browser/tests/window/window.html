@@ -388,7 +388,7 @@
 
 <script id=array_buffer_max_length>
   // Past the cap; at 32GB+, V8 used to abort the process on a CHECK.
-  testing.diverges("Lightpanda caps ArrayBuffers at 4GB, Chrome allocates them", () => {
+  testing.diverges("StealthPanda caps ArrayBuffers at 4GB, Chrome allocates them", () => {
     testing.expectError('RangeError', () => new ArrayBuffer(4 * 1024 ** 3 + 1));
     testing.expectError('RangeError', () => new ArrayBuffer(8, { maxByteLength: 4 * 1024 ** 3 + 1 }));
   });

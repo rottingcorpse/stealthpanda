@@ -47,7 +47,7 @@ vendored dependencies and are enabled with the reviewed patches in
 |---|---|
 | Stealth Bench V1 (80 sites, 11 anti-bot vendors) | **72/80 (90%)** — BladeBro's published score: 68/80 (85%) |
 | 99-probe differential oracle vs. real Chrome | **80 identical / 19 expected / 0 divergent** |
-| 111-check local audit | **103/103** (real Chrome on the same host: 92/100) |
+| 111-check local audit | **103/103** (real Chrome on the same host: 92/100); BladeBro v4.9.1's 107-check suite: **107/107** (re-run 2026-12-06, post-merge + rebrand) |
 | bot.sannysoft.com | 57/57 all pass |
 | Performance vs. pristine upstream | cost-neutral (startup +0.3%, nav −0.2%, RSS +0.1%) |
 

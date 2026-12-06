@@ -4,7 +4,7 @@
 //
 // Lightpanda (layout as we compute it):
 //
-//   zig-out/bin/lightpanda fetch --wait-until load \
+//   zig-out/bin/stealthpanda fetch --wait-until load \
 //     --wait-script-file scripts/layout_boxes.js --dump html URL > boxes.html
 //
 // Chrome (the reference): paste this file into the DevTools console on the

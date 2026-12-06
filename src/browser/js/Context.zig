@@ -447,7 +447,7 @@ fn evaluateModule(self: *Context, comptime want_result: bool, mod: js.Module, ur
             log.err(.js, "evaluate module status", .{
                 .specifier = url,
                 .status = @tagName(mod.getStatus()),
-                .note = "please report this issue: https://github.com/lightpanda-io/browser/issues",
+                .note = "please report this issue: https://github.com/rottingcorpse/stealthpanda/issues",
             });
             return err;
         }
@@ -1216,7 +1216,7 @@ fn startDynamicImport(self: *Context, specifier: [:0]const u8, referrer: []const
                     log.err(.js, "dynamic module status", .{
                         .specifier = specifier,
                         .status = @tagName(mod.getStatus()),
-                        .note = "please report this issue: https://github.com/lightpanda-io/browser/issues",
+                        .note = "please report this issue: https://github.com/rottingcorpse/stealthpanda/issues",
                     });
                     _ = resolver.reject("module evaluation", "Module evaluation failed");
                     return;

@@ -231,7 +231,7 @@ pub fn CallToolResult(comptime Content: type) type {
 
 /// Facts about how a call was served, for the client rather than the model.
 pub const ResultMeta = struct {
-    @"io.lightpanda/searchEngine": ?[]const u8 = null,
+    @"io.stealthpanda/searchEngine": ?[]const u8 = null,
 };
 
 /// The text block stays alongside `structuredContent`: it is what the model

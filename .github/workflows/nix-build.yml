@@ -1,6 +1,6 @@
 name: nix-build
 
-# Builds .#lightpanda natively on every supported platform, every night or
+# Builds .#stealthpanda natively on every supported platform, every night or
 # on demand from the Actions tab. Not run on PRs: most changes don't touch
 # anything platform-specific.
 
@@ -34,4 +34,4 @@ jobs:
         with:
           persist-credentials: false
       - uses: DeterminateSystems/nix-installer-action@dbbcd8c3ec10ff26bded0022d5b9c00c1c3b687a # v23
-      - run: nix build .#lightpanda -L
+      - run: nix build .#stealthpanda -L

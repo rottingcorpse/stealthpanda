@@ -71,8 +71,8 @@
     const s = document.createElement('source');
     testing.expectEqual('', s.src);
 
-    s.src = 'https://lightpanda.io/clip.webm';
-    testing.expectEqual('https://lightpanda.io/clip.webm', s.src);
+    s.src = 'https://stealthpanda.io/clip.webm';
+    testing.expectEqual('https://stealthpanda.io/clip.webm', s.src);
 
     s.src = '/relative.webm';
     testing.expectEqual(testing.ORIGIN + '/relative.webm', s.src);

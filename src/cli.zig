@@ -475,7 +475,7 @@ pub fn Builder(comptime commands: anytype) type {
             if (std.mem.eql(u8, cmd_str, "help")) {
                 // Check if we're followed by a command name.
                 const command_name: []const u8 = args.next() orelse {
-                    // "lightpanda help"; short-circuit.
+                    // "stealthpanda help"; short-circuit.
                     return .{ exec_name, @unionInit(Union, "help", .help) };
                 };
 
@@ -850,7 +850,7 @@ pub fn Builder(comptime commands: anytype) type {
         }
 
         fn helpHint(comptime command_name: []const u8) []const u8 {
-            return "see 'lightpanda help " ++ command_name ++ "'";
+            return "see 'stealthpanda help " ++ command_name ++ "'";
         }
 
         /// Validators return `error.MissingArgument` without logging when a
@@ -938,7 +938,7 @@ pub fn Builder(comptime commands: anytype) type {
                     }
                 }
 
-                // Subcommand help: `lightpanda fetch help` or `lightpanda fetch --help`.
+                // Subcommand help: `stealthpanda fetch help` or `stealthpanda fetch --help`.
                 if (std.mem.eql(u8, option_name, "help") or std.mem.eql(u8, option_name, "--help") or std.mem.eql(u8, option_name, "-h")) {
                     return @unionInit(Union, "help", std.meta.stringToEnum(Enum, command.name).?);
                 }
@@ -963,7 +963,7 @@ pub fn Builder(comptime commands: anytype) type {
 
                 // Parse positional arg if provided; can be given out of order:
                 //
-                // lightpanda fetch --wait-ms 2_000 "https://lightpanda.io" --dump "html"
+                // stealthpanda fetch --wait-ms 2_000 "https://stealthpanda.io" --dump "html"
                 // ---------------------------------^
                 if (comptime @hasField(@TypeOf(command), "positional")) {
                     const positional = command.positional;

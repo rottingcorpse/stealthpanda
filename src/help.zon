@@ -315,7 +315,7 @@
     \\          burning tokens, or for disabling the LLM in a saved command
     \\          without editing the existing flags. Wins over --provider.
     \\  --provider <PROVIDER>
-    \\          The AI provider. When omitted, lightpanda auto-detects an API
+    \\          The AI provider. When omitted, stealthpanda auto-detects an API
     \\          key from your environment (ANTHROPIC_API_KEY, OPENAI_API_KEY,
     \\          GOOGLE_API_KEY/GEMINI_API_KEY, HF_TOKEN, AI_GATEWAY_API_KEY,
     \\          MISTRAL_API_KEY, OPENROUTER_API_KEY, VERTEX_API_KEY). With
@@ -573,7 +573,7 @@
     \\          Extra custom header added to every outgoing HTTP request, including redirections,
     \\          in "Name: Value" form. Can be passed multiple times. The last one is used.
     \\          Note that if you add a custom header that has the same name as one of the
-    \\          internal ones Lightpanda would use, your set header is always used instead of the
+    \\          internal ones StealthPanda would use, your set header is always used instead of the
     \\          internal one. You should not replace internally set headers without knowing
     \\          perfectly well what you are doing.
     \\          Script set headers via CDP or JS can't override a CLI set header.
@@ -655,7 +655,7 @@
     \\          browsers; any value containing "Mozilla" is forbidden. The browser
     \\          still sends Sec-Ch-Ua. Incompatible with --user-agent-suffix.
     \\  --user-agent-suffix <STRING>
-    \\          Suffix appended to the Lightpanda/X.Y User-Agent.
+    \\          Suffix appended to the StealthPanda/X.Y User-Agent.
     \\  --v8-flags-unsafe <FLAGS>
     \\          Flags passed as-is to the V8 JavaScript engine, space-separated.
     \\          e.g. --v8-flags-unsafe "--expose-gc --stack-size 1000".

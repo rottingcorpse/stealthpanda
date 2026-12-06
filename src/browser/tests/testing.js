@@ -8,7 +8,7 @@
   let async_capture = null;
   let current_script_id = null;
 
-  // set inside a testing.diverges() block when not in Lightpanda
+  // set inside a testing.diverges() block when not in StealthPanda
   let diverging = null;
 
   // can only have 1 async test per <script>, this tracks it
@@ -332,7 +332,7 @@
     }
   }
 
-  const IS_TEST_RUNNER = window.navigator.userAgent.startsWith("Lightpanda/");
+  const IS_TEST_RUNNER = window.navigator.userAgent.startsWith("StealthPanda/");
 
   window.testing = {
     fail: fail,

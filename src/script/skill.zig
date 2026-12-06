@@ -28,7 +28,7 @@ const browser_tools = lp.tools;
 const Schema = @import("Schema.zig");
 
 pub const name = "pandascript";
-pub const description = "Write PandaScript agent scripts (.js) — Lightpanda's replayable browser-automation format, run token-free with `lightpanda run script.js`.";
+pub const description = "Write PandaScript agent scripts (.js) — StealthPanda's replayable browser-automation format, run token-free with `stealthpanda run script.js`.";
 
 /// Semantics summary for the agent's default system prompt, so the agent
 /// answers user questions about PandaScript from these rules instead of
@@ -223,12 +223,12 @@ fn note(tool: browser_tools.Tool) []const u8 {
 }
 
 const prose_head =
-    \\# Writing Lightpanda agent scripts
+    \\# Writing StealthPanda agent scripts
     \\
     \\Run with:
     \\
     \\```console
-    \\./lightpanda run script.js
+    \\./stealthpanda run script.js
     \\```
     \\
     \\## Mental model (get this right first)
@@ -302,7 +302,7 @@ const prose_tail =
     \\   - `Promise.all` rejects the whole batch if any `goto` fails or times out; use `Promise.allSettled` when partial results are fine.
     \\   - Walk **serially** on one page (`for (const it of items) { await page.goto(it.url); … }`) only when the steps depend on each other — each page decides the next URL, or they share login/session state.
     \\3. **`evaluate` is a last resort, not a reading tool.** A `querySelectorAll`-and-parse `page.evaluate` block is always wrong: lift the raw strings with `page.extract`, then trim/split/parse them in top-level JS. Reserve `page.evaluate` for behavior that must run inside the page and no builtin covers — and remember its state dies on every navigation/reload, while script variables persist. To run several page-side requests at once, `await Promise.all([page.evaluate(a), page.evaluate(b)])`.
-    \\4. **Credentials via `$LP_*` placeholders** in any string argument (`page.fill("#pw", "$LP_HN_PASSWORD")`). Never inline a real secret; placeholders resolve inside the Lightpanda process.
+    \\4. **Credentials via `$LP_*` placeholders** in any string argument (`page.fill("#pw", "$LP_HN_PASSWORD")`). Never inline a real secret; placeholders resolve inside the StealthPanda process.
     \\5. **Unique selectors.** Disambiguate with attributes/position: `input[type="submit"][value="login"]`, not `input[type="submit"]`.
     \\6. **Let failures fail.** Primitives throw on error and stop the script — only `try/catch` where you have a real fallback (e.g. optional cookie banner: `try { page.click("#accept") } catch {}`).
     \\7. **End with `return <result>`.** `console.log` is for debug output only and doesn't JSON-format objects.
@@ -370,5 +370,5 @@ test "skill: write emits frontmatter" {
     defer aw.deinit();
     try write(&aw.writer);
     try testing.expect(std.mem.startsWith(u8, aw.written(), "---\nname: pandascript\ndescription: "));
-    try testing.expect(std.mem.find(u8, aw.written(), "\n---\n\n# Writing Lightpanda agent scripts\n") != null);
+    try testing.expect(std.mem.find(u8, aw.written(), "\n---\n\n# Writing StealthPanda agent scripts\n") != null);
 }

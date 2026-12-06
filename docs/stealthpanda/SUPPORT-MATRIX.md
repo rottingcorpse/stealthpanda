@@ -5,12 +5,16 @@ claim points at a re-runnable instrument; everything not verified is
 listed as a gap. No perfect claims. Format follows BladeBro's
 SUPPORT-MATRIX.md. Local verification: 2026-11-10, Chrome 157.0.8103.38
 reference (Linux x86_64), StealthPanda built from this repository.
+Re-verified 2026-12-06 after merging upstream lightpanda fb8330e8a and
+the StealthPanda rebrand (1.0.0 -> 1.1.0): BladeBro v4.9.1 audit suite
+(107 checks) and the full internal test suite re-run; the other
+instruments keep their 2026-11-10 stamps (not re-run post-merge).
 
 ## Instruments
 
 | Instrument | Origin | What it measures | Result |
 |---|---|---|---|
-| 111-check audit suite (`tests/vectors.html`) | BladeBro, run unmodified | webdriver/workers/WebGL/UA/geometry/console-trap/native-toString checks | **103/103** (real Chrome on the same host: 92/100 — 8 checks pin a different GPU profile) |
+| Audit suite (`tests/vectors.html`) | BladeBro, run unmodified | webdriver/workers/WebGL/UA/geometry/console-trap/native-toString checks | **107/107** on BladeBro v4.9.1, re-run 2026-12-06 after the upstream merge + rebrand (StealthPanda 1.1.0). Earlier: 103/103 on the 111-check suite of its day (real Chrome on the same host: 92/100 — 8 checks pin a different GPU profile) |
 | 99-probe differential oracle | BladeBro design | probe-by-probe diff vs. real Chrome on the same machine | **80 identical / 19 expected / 0 divergent** |
 | Stealth Bench V1 | BladeBro, run unmodified | 80 production sites, 11 anti-bot vendors, visit-plus-browse | **72/80 (90%)**; BladeBro's published score: 68/80 |
 | bot.sannysoft.com | public detector | UA/WebDriver/plugins/WebGL battery | **57/57 all pass** |

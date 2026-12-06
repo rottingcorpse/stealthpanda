@@ -16,18 +16,18 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! What a model is told about driving Lightpanda, as opposed to how it is
+//! What a model is told about driving StealthPanda, as opposed to how it is
 //! driven: one place for the prose, so the tool code next door stays code.
 
-/// Conventions any LLM driving Lightpanda should follow. The standalone
+/// Conventions any LLM driving StealthPanda should follow. The standalone
 /// agent prepends this to its own system prompt; the MCP server returns
 /// it in the `instructions` field of the `initialize` response so
 /// MCP-aware clients (Claude Code, etc.) fold it into their context
-/// automatically. One source of truth for "how to drive Lightpanda
+/// automatically. One source of truth for "how to drive StealthPanda
 /// correctly" — most importantly the selector rule that keeps sessions
 /// recordable as JavaScript agent scripts.
 pub const driver_guidance =
-    \\You are driving Lightpanda, a headless browser, through text tools:
+    \\You are driving StealthPanda, a headless browser, through text tools:
     \\you reason over pages as a semantic tree, markdown or HTML. `screenshot`
     \\renders that text layout as a PNG: for spatial layout, not a primary read.
     \\
@@ -120,7 +120,7 @@ pub const driver_guidance =
     \\  fill/click only when it reports it could not.
     \\- Pass `$LP_*` references directly in ANY tool's string args (fill
     \\  values, goto URLs, click selectors). The placeholder is resolved in
-    \\  the Lightpanda subprocess so the secret never enters your context.
+    \\  the StealthPanda subprocess so the secret never enters your context.
     \\  If `getUrl` shows a URL where the credential is already substituted
     \\  (e.g. `?id=actualname`), DO NOT retype the literal in a follow-up
     \\  goto — keep using `$LP_*`. Retyping leaks the secret into the
@@ -144,7 +144,7 @@ pub const driver_guidance =
 /// the agent's `/save` pairs it with the full script-writing skill in its
 /// system prompt, and the MCP `save` tool appends `save_script_rules`.
 pub const save_synthesis_prompt =
-    \\Distill this session into ONE Lightpanda agent script (.js) that, run
+    \\Distill this session into ONE StealthPanda agent script (.js) that, run
     \\later on its own, redoes what the user set out to accomplish. You are
     \\reproducing the user's goal, not replaying the transcript:
     \\- Infer the goal from the whole conversation, including corrections —

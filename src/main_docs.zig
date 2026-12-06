@@ -26,7 +26,7 @@ pub fn main(init: std.process.Init) !void {
     var args = std.process.Args.Iterator.init(init.minimal.args);
     _ = args.next(); // executable name
     const out_path = args.next() orelse {
-        std.debug.print("usage: lightpanda-docs <outdir>\n", .{});
+        std.debug.print("usage: stealthpanda-docs <outdir>\n", .{});
         return error.MissingArgument;
     };
 

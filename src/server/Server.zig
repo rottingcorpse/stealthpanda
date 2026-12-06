@@ -1505,10 +1505,10 @@ test "server: buildJSONVersionResponse" {
     try testing.expect(std.mem.find(u8, res, "Connection: Close") == null);
 
     // Verify all required JSON fields are present in the body
-    try testing.expect(std.mem.find(u8, res, "\"Browser\": \"Lightpanda/") != null);
+    try testing.expect(std.mem.find(u8, res, "\"Browser\": \"StealthPanda/") != null);
     try testing.expect(std.mem.find(u8, res, "\"Protocol-Version\": \"1.3\"") != null);
-    try testing.expect(std.mem.find(u8, res, "\"User-Agent\": \"Lightpanda/") != null);
-    try testing.expect(std.mem.find(u8, res, "\"Lightpanda-Version\": \"" ++ lp.build_config.version ++ "\"") != null);
+    try testing.expect(std.mem.find(u8, res, "\"User-Agent\": \"StealthPanda/") != null);
+    try testing.expect(std.mem.find(u8, res, "\"StealthPanda-Version\": \"" ++ lp.build_config.version ++ "\"") != null);
     try testing.expect(std.mem.find(u8, res, "\"webSocketDebuggerUrl\": \"ws://127.0.0.1:9222/\"") != null);
 
     const unix = try http.buildJSONVersionResponse(testing.test_app, "ws+unix:///tmp/a\"b.sock:/");
@@ -1730,7 +1730,7 @@ test "server: bidi session lifecycle" {
         try testing.expectEqual(36, result.get("sessionId").?.string.len);
 
         const capabilities = result.get("capabilities").?.object;
-        try testing.expectEqual("Lightpanda", capabilities.get("browserName").?.string);
+        try testing.expectEqual("StealthPanda", capabilities.get("browserName").?.string);
         try testing.expectEqual(lp.build_config.version, capabilities.get("browserVersion").?.string);
         try testing.expectEqual(false, capabilities.get("acceptInsecureCerts").?.bool);
     }
@@ -3108,7 +3108,7 @@ fn postHTTPSession(body: []const u8) !PostedSession {
     try testing.expectEqual(36, id.len);
 
     const capabilities = value.get("capabilities").?.object;
-    try testing.expectEqual("Lightpanda", capabilities.get("browserName").?.string);
+    try testing.expectEqual("StealthPanda", capabilities.get("browserName").?.string);
     return .{ .id = id[0..36].*, .capabilities = capabilities };
 }
 
@@ -3348,7 +3348,7 @@ test "server: get /json/version" {
 
         const res1 = try c.httpRequest("GET /json/version HTTP/1.1\r\n\r\n");
         try testing.expect(std.mem.startsWith(u8, res1, "HTTP/1.1 200 OK\r\n"));
-        try testing.expect(std.mem.find(u8, res1, "\"Browser\": \"Lightpanda/") != null);
+        try testing.expect(std.mem.find(u8, res1, "\"Browser\": \"StealthPanda/") != null);
         try testing.expect(std.mem.find(u8, res1, "\"Protocol-Version\": \"1.3\"") != null);
         const ws_url = try testing.arena_allocator.print("\"webSocketDebuggerUrl\": \"ws://127.0.0.1:{d}/\"", .{testing.test_cdp_port});
         try testing.expect(std.mem.find(u8, res1, ws_url) != null);
@@ -3361,7 +3361,7 @@ test "server: get /json/version" {
 
         const res1 = try c.httpRequest("GET /json/version HTTP/1.1\r\n\r\n");
         try testing.expect(std.mem.startsWith(u8, res1, "HTTP/1.1 200 OK\r\n"));
-        try testing.expect(std.mem.find(u8, res1, "\"Browser\": \"Lightpanda/") != null);
+        try testing.expect(std.mem.find(u8, res1, "\"Browser\": \"StealthPanda/") != null);
     }
 }
 

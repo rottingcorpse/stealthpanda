@@ -93,7 +93,7 @@ const api_engines = .{
     .{
         .tag = Engine.keenable,
         .Client = keenable.Client,
-        .init_options = keenable.Client.InitOptions{ .app_title = "lightpanda" },
+        .init_options = keenable.Client.InitOptions{ .app_title = "stealthpanda" },
         // snippet_max_length is a hint the API may round up to a word
         // boundary; 500 keeps ten results within a few KB of context.
         .options = keenable.types.SearchOptions{ .max_results = 10, .snippet_max_length = 500 },

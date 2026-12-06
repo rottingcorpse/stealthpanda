@@ -11,6 +11,38 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 - **minor** (1.x.0) — new features or widened browser-API surface
 - **major** (x.0.0) — breaking changes
 
+## 1.1.0 — 2026-12-06
+Product rebrand: the browser is now **StealthPanda**.
+- The binary is `stealthpanda` (was `lightpanda`). The build banner, CLI
+  usage hints, crash-report message (now pointing at this repo's issue
+  tracker), Debian package metadata, nix package, shell-completion test
+  harness, and the fork's CI artifact/binary names all carry the new name.
+- Identity-stood-down surfaces (internal test builds only — production
+  still presents the claimed Chrome identity) now say StealthPanda:
+  internal User-Agent `StealthPanda/1.0`, stock CDP `/json/version` body
+  (`StealthPanda` browser + `StealthPanda-Version` field), BiDi
+  `browserName` capability, and the JS test-harness runner detection
+  (`testing.js` UA-prefix gate moved with them).
+- Opt-in telemetry env var renamed `LIGHTPANDA_ENABLE_TELEMETRY` →
+  `STEALTHPANDA_ENABLE_TELEMETRY`; telemetry stays OFF by default.
+- MCP surface: `serverInfo.name` is `stealthpanda`, tool descriptions
+  reference `stealthpanda mcp`, and the search-result `_meta` key is
+  `io.stealthpanda/searchEngine` (was `io.lightpanda/…`).
+- Agent and app surfaces: welcome banner, LLM prompt text, Codex-auth
+  User-Agent and authorization message, per-user app-data directory
+  (`…/stealthpanda`), Prometheus `build_info` HELP text, and the
+  keenable search client title.
+- Build: the Makefile now caches the V8 snapshot by a hash of its inputs
+  (browser sources, prebuilt V8 archive, Zig version, flags), so
+  unchanged rebuilds skip the ~10-minute snapshot step.
+- Kept deliberately: AGPL copyright notices and upstream author emails
+  (legally required), the internal `@import("lightpanda")` module path and
+  file names (renaming them would destroy upstream mergeability — the
+  fork's core value), upstream attribution in README/CHANGELOG/SECURITY,
+  V8 prebuilt download URLs, the dormant Cloud gateway subsystem
+  (`LIGHTPANDA_TOKEN`), and the disabled-by-default telemetry/crash
+  endpoints.
+
 ## 1.0.1 — 2026-12-06
 
 Stealth hardening.

@@ -24,7 +24,7 @@ const profile = @import("profile_data.zig");
 /// Production builds leave it true (Chrome-shaped identity everywhere).
 /// The internal test suite (src/test_runner.zig) sets it to false so the
 /// engine presents stock lightpanda values to upstream's own tests: the JS
-/// harness detects the test runner by the "Lightpanda/" UA prefix
+/// harness detects the test runner by the "StealthPanda/" UA prefix
 /// (testing.js IS_TEST_RUNNER), and the tests assert stock geometry,
 /// headers and userAgentData. Callers gate ONLY identity-shaped values —
 /// never functionality.
