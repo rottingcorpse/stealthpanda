@@ -57,7 +57,7 @@ comptime {
     // Ensure we don't cause an identity map conflict. Because _geolocation is
     // lazy and, for now, Zig orders the highest-aligned field first, none of
     // the other fields land at offset 0.
-    for ([_][]const u8{ "_plugins", "_mime_types", "_permissions", "_storage", "_ua_data" }) |name| {
+    for ([_][]const u8{ "_plugins", "_mime_types", "_permissions", "_storage", "_ua_data", "_languages_cache" }) |name| {
         if (@offsetOf(Navigator, name) == 0) @compileError(name ++ " aliases the Navigator");
     }
 }
@@ -77,14 +77,82 @@ _locks: ?*LockManager = null,
 _clipboard: ?*Clipboard = null,
 _beacon_bytes: ?*usize = null,
 
+// STEALTHPANDA: Chrome parity — navigator.languages must be the SAME frozen
+// array on every read. Cached as a v8 global, rebuilt when the
+// Accept-Language override epoch changes (CDP emulation set/clear).
+_languages_cache: LanguagesCache = .{},
+
 pub const init: Navigator = .{};
 
 pub fn getUserAgent(_: *const Navigator, exec: *const Execution) []const u8 {
     return exec.session.browser.http_client.getUserAgent();
 }
 
-pub fn getLanguages(_: *const Navigator, exec: *const Execution) []const []const u8 {
-    return exec.session.browser.http_client.getLanguages();
+// STEALTHPANDA: cache for the frozen navigator.languages array. `epoch`
+// tracks HttpClient.languages_epoch; a mismatch means the Accept-Language
+// override changed and the cached global must be rebuilt.
+pub const LanguagesCache = struct {
+    global: ?js.Value.Global = null,
+    epoch: u64 = 0,
+};
+
+/// Append `s` as a double-quoted JS string literal to `buf`.
+fn appendJsString(buf: *std.ArrayList(u8), gpa: std.mem.Allocator, s: []const u8) !void {
+    try buf.append(gpa, '"');
+    for (s) |c| {
+        switch (c) {
+            '"' => try buf.appendSlice(gpa, "\\\""),
+            '\\' => try buf.appendSlice(gpa, "\\\\"),
+            0x08 => try buf.appendSlice(gpa, "\\b"),
+            0x0c => try buf.appendSlice(gpa, "\\f"),
+            '\n' => try buf.appendSlice(gpa, "\\n"),
+            '\r' => try buf.appendSlice(gpa, "\\r"),
+            '\t' => try buf.appendSlice(gpa, "\\t"),
+            else => {
+                if (c < 0x20) {
+                    const hex = "0123456789abcdef";
+                    try buf.appendSlice(gpa, "\\u00");
+                    try buf.append(gpa, hex[c >> 4]);
+                    try buf.append(gpa, hex[c & 0xf]);
+                } else {
+                    try buf.append(gpa, c);
+                }
+            },
+        }
+    }
+    try buf.append(gpa, '"');
+}
+
+/// Build (or reuse) the frozen languages array for `exec`, matching Chrome:
+/// every read of navigator.languages returns the same frozen, non-extensible
+/// array. The v8 global is cached until the Accept-Language override epoch
+/// changes.
+pub fn languagesArray(cache: *LanguagesCache, exec: *const Execution) !js.Value {
+    const local = exec.js.local.?;
+    const epoch = exec.session.browser.http_client.languages_epoch;
+    if (cache.global) |global| {
+        if (cache.epoch == epoch) return global.local(local);
+        global.deinit();
+        cache.global = null;
+    }
+    const languages = exec.session.browser.http_client.getLanguages();
+    var buf: std.ArrayList(u8) = .empty;
+    try buf.append(exec.call_arena, '[');
+    for (languages, 0..) |lang, i| {
+        if (i > 0) try buf.append(exec.call_arena, ',');
+        try appendJsString(&buf, exec.call_arena, lang);
+    }
+    try buf.appendSlice(exec.call_arena, "]");
+    const src = try std.fmt.allocPrint(exec.call_arena, "Object.freeze({s})", .{buf.items});
+    const value = try local.compileAndRun(src, null);
+    const global = try value.persist();
+    cache.global = global;
+    cache.epoch = epoch;
+    return global.local(local);
+}
+
+pub fn getLanguages(self: *Navigator, exec: *const Execution) !js.Value {
+    return languagesArray(&self._languages_cache, exec);
 }
 
 fn getDoNotTrack(_: *const Navigator) ?[]const u8 {
@@ -107,8 +175,8 @@ pub fn getAppVersion(_: *const Navigator) []const u8 {
     };
 }
 
-pub fn getLanguage(self: *const Navigator, exec: *const Execution) []const u8 {
-    const languages = self.getLanguages(exec);
+pub fn getLanguage(_: *const Navigator, exec: *const Execution) []const u8 {
+    const languages = exec.session.browser.http_client.getLanguages();
     return if (languages.len == 0) "" else languages[0];
 }
 
@@ -439,6 +507,43 @@ pub const JsApi = struct {
 
 const testing = @import("../../testing.zig");
 test "WebApi: Navigator" {
-    try testing.htmlRunner("navigator", .{});
+    // Embed the build version so the fixture can verify UA-CH brand
+    // derivation without hardcoding it (every release bumps .version).
+    const version_script = std.fmt.comptimePrint(
+        "window.__LP_TEST_VERSION__ = '{s}';",
+        .{build_config.version},
+    );
+    try testing.htmlRunner("navigator", .{ .inject_script = version_script });
     try testing.htmlRunner("beacon.html", .{ .load_resources = .{ .beacon = true, .iframe = true } });
+}
+
+test "WebApi: Navigator.languages is frozen and override-invalidated" {
+    const frame = try testing.createFrame();
+    defer testing.test_session.closeAllPages();
+    var ls: js.Local.Scope = undefined;
+    frame.js.localScope(&ls);
+    defer ls.deinit();
+
+    // Chrome parity: the same frozen, non-extensible array on every read.
+    const first = try ls.local.exec("navigator.languages", null);
+    const second = try ls.local.exec("navigator.languages", null);
+    try testing.expect(first.strictEquals(second));
+    try testing.expect((try ls.local.exec("Object.isFrozen(navigator.languages)", null)).toBool());
+    try testing.expect(!(try ls.local.exec("Object.isExtensible(navigator.languages)", null)).toBool());
+    try testing.expect((try ls.local.exec("Array.isArray(navigator.languages)", null)).toBool());
+
+    // An Accept-Language override must invalidate the cached array.
+    const client = &testing.test_session.browser.http_client;
+    try client.setAcceptLanguageOverride("fr-FR");
+    defer client.clearAcceptLanguageOverride();
+    const overridden = try ls.local.exec("navigator.languages", null);
+    try testing.expect(!first.strictEquals(overridden));
+    try testing.expect((try ls.local.exec("Object.isFrozen(navigator.languages)", null)).toBool());
+    try testing.expect((try ls.local.exec("navigator.languages[0] === 'fr-FR'", null)).toBool());
+    try testing.expect((try ls.local.exec("navigator.language === 'fr-FR'", null)).toBool());
+
+    // Clearing restores the config default; still the same frozen contract.
+    client.clearAcceptLanguageOverride();
+    try testing.expect((try ls.local.exec("Object.isFrozen(navigator.languages)", null)).toBool());
+    try testing.expect(!(try ls.local.exec("navigator.languages[0] === 'fr-FR'", null)).toBool());
 }

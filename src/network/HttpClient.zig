@@ -175,6 +175,10 @@ user_agent_override: ?[:0]const u8 = null,
 // Accept-Language override set via CDP Emulation.setUserAgentOverride.
 // Drives both the request header and navigator.languages.
 accept_language_override: ?lp.Config.HttpHeaders.AcceptLanguage = null,
+// STEALTHPANDA: bumped whenever the override above is set or cleared, so
+// cached navigator.languages arrays (Navigator.LanguagesCache) know when
+// to rebuild. The base config's accept_language is immutable after init.
+languages_epoch: u64 = 0,
 
 // The driver (CDP / BiDi) attached to us. If there's a driver, then there's
 // an inbox for us to process (and there's someone to wake us up from a poll)
@@ -335,12 +339,14 @@ pub fn clearUserAgentOverride(self: *Client) void {
 pub fn setAcceptLanguageOverride(self: *Client, value: []const u8) !void {
     self.clearAcceptLanguageOverride();
     self.accept_language_override = try .init(self.allocator, value);
+    self.languages_epoch += 1;
 }
 
 pub fn clearAcceptLanguageOverride(self: *Client) void {
     if (self.accept_language_override) |override| {
         override.deinit(self.allocator);
         self.accept_language_override = null;
+        self.languages_epoch += 1;
     }
 }
 

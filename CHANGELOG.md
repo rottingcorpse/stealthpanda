@@ -11,6 +11,26 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 - **minor** (1.x.0) — new features or widened browser-API surface
 - **major** (x.0.0) — breaking changes
 
+## 1.0.1 — 2026-12-06
+
+Stealth hardening.
+
+- `navigator.languages` is now a frozen array, matching Chrome: the same
+  instance is returned on every read, `Object.isFrozen()` is true, and it
+  is not extensible. Previously each read built a fresh unfrozen array —
+  flagged by BladeBro's `languages-frozen` vector (the one failure of the
+  v4.9.1 suite after the 1.0.0 merge; 106/107 → 107/107).
+- The frozen array is cached per Navigator/WorkerNavigator and keyed by an
+  epoch bumped whenever `Accept-Language` override is set or cleared
+  (CDP `Emulation.setAcceptLanguageOverride` / clear), so cached values
+  stay correct across emulation changes.
+- `navigator.language` now reads the effective override directly instead
+  of the first element of a freshly built array (same value, one less
+  allocation per read).
+- Internal: the navigator fixture derives its expected UA-CH brand version
+  from the build version (injected by the test runner) instead of
+  hardcoding it, so the suite stays green across version bumps.
+
 ## 1.0.0 — 2026-12-06
 
 First StealthPanda release under the fork's own versioning.

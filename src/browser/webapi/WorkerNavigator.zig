@@ -29,7 +29,7 @@ const WorkerNavigator = @This();
 
 comptime {
     // protect against identity_map conflict (make sure _pad: bool does its job)
-    for ([_][]const u8{ "_permissions", "_storage", "_ua_data" }) |name| {
+    for ([_][]const u8{ "_permissions", "_storage", "_ua_data", "_languages_cache" }) |name| {
         if (@offsetOf(WorkerNavigator, name) == 0) {
             @compileError(name ++ " aliases the WorkerNavigator");
         }
@@ -42,14 +42,17 @@ _storage: StorageManager = .{},
 _ua_data: NavigatorUAData = .{},
 _locks: ?*LockManager = null,
 
+// STEALTHPANDA: frozen navigator.languages cache (see Navigator.zig).
+_languages_cache: Navigator.LanguagesCache = .{},
+
 pub const init: WorkerNavigator = .{};
 
 pub fn getUserAgent(_: *const WorkerNavigator, exec: *const Execution) []const u8 {
     return Navigator.getUserAgent(&Navigator.init, exec);
 }
 
-pub fn getLanguages(_: *const WorkerNavigator, exec: *const Execution) []const []const u8 {
-    return Navigator.getLanguages(&Navigator.init, exec);
+pub fn getLanguages(self: *WorkerNavigator, exec: *const Execution) !js.Value {
+    return Navigator.languagesArray(&self._languages_cache, exec);
 }
 
 fn getAppName(_: *const WorkerNavigator) []const u8 {

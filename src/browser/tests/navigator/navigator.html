@@ -187,7 +187,8 @@
   testing.diverges('our only brand is Lightpanda', () => {
     testing.expectEqual(1, navigator.userAgentData.brands.length);
     testing.expectEqual('Lightpanda', navigator.userAgentData.brands[0].brand);
-    testing.expectEqual("1.0.0", navigator.userAgentData.brands[0].version.substring(0,6));
+    // __LP_TEST_VERSION__ is injected by the test runner (build_config.version).
+    testing.expectEqual(true, navigator.userAgentData.brands[0].version.startsWith(window.__LP_TEST_VERSION__));
   });
 
   testing.diverges('Chrome returns a new object on each read', () => {
@@ -218,7 +219,7 @@
       testing.expectEqual(true, Array.isArray(v.fullVersionList));
       testing.diverges('our only brand is Lightpanda', () => {
         testing.expectEqual('Lightpanda', v.fullVersionList[0].brand);
-        testing.expectEqual('1.0.0', v.uaFullVersion.substring(0,6));
+        testing.expectEqual(true, v.uaFullVersion.startsWith(window.__LP_TEST_VERSION__));
       });
       testing.expectEqual(false, v.wow64);
       testing.expectEqual(true, Array.isArray(v.formFactors));
