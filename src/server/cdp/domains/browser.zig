@@ -29,21 +29,28 @@ const log = lp.log;
 
 // TODO: hard coded data
 const PROTOCOL_VERSION = "1.3";
-const REVISION = "@9e6ded5ac1ff5e38d930ae52bd9aec09bd1a68e4";
 
 // STEALTHPANDA: CDP self-identification derives from src/stealth/identity.zig
 // so it can never drift from the claimed UA/brands. Stock constants were:
 //   CDP_USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ... Chrome/124.0.0.0 ..."
 //   PRODUCT = "Chrome/124.0.6367.29"
 //   JS_VERSION = "12.4.254.8"
-// Reference shape captured from Chrome-for-Testing 157.0.8103.38:
-//   Browser "Chrome/157.0.8103.38", V8 "15.7.112.23",
-//   WebKit "537.36 (@a733b5afbb3ba618844ff8876b89ad1a774b2f18)".
+// Every version stamp below comes from the capture in
+// src/stealth/profile_data.zig — the same file the UA and client hints read.
+// Chrome reports its WebKit revision in both Browser.getVersion.revision and
+// /json/version's WebKit-Version; the fork used to carry two different
+// values there, which is exactly the kind of pairing a probe can compare.
 const stealth_identity = @import("../../../stealth/identity.zig");
 const CDP_USER_AGENT = stealth_identity.user_agent;
 const PRODUCT = "Chrome/" ++ stealth_identity.ua_full_version;
 
-const JS_VERSION = "15.7.112.23";
+const JS_VERSION = stealth_identity.js_version;
+
+// STEALTHPANDA: Chrome answers Browser.getVersion.revision with its WebKit
+// revision hash, the same one /json/version carries inside WebKit-Version
+// (measured: Chrome 158.0.8127.107 on Linux). A private revision string
+// here would match no real Chrome, so it derives from the capture too.
+const REVISION = stealth_identity.webkit_revision;
 const DEV_TOOLS_WINDOW_ID = 1923710101;
 
 pub fn processMessage(cmd: *CDP.Command) !void {

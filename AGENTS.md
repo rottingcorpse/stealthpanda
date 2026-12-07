@@ -30,6 +30,37 @@ make fmt    # Exact command CI runs
 
 `zig build` depends on the fmt step, so a local build catches drift too.
 
+## Releasing
+
+**Every version runs the full release gate before it ships.** Not just the
+test suite:
+
+```bash
+make build                    # the release build (-Doptimize=fast + snapshot)
+make release-gate             # or: ./tools/release-gate.sh zig-out/bin/stealthpanda <version>
+```
+
+`tools/release-gate.sh` is the fork's release verification: BladeBro's
+107-check `vectors.html` audit and its differential oracle against this
+host's stock Chrome, the audit boot self-check and consistency stamp, the
+window interface inventory, WebGL prototype constants and fresh-context
+answers, the TLS ClientHello shape, and bot.sannysoft.com. It needs a
+BladeBro v4.9.1 checkout (`$BLADEBRO_DIR`), a local Chrome and Xvfb; it is
+also wired into `tools/ci-local.sh` and into the `build-linux` job in
+`.github/workflows/release.yml`, so a tag cannot publish a binary that has
+not passed it.
+
+`docs/stealthpanda/captures/<timestamp>-release-gate-<version>.log` keeps the
+transcript for each release (`tools/release-evidence.sh` writes it).
+
+The gate compares against `tools/release-gate/baseline/` and is aware that a
+milestone bump *should* move the claimed identity: identity keys are required
+to match the reference Chrome, every other observable must be identical to
+the previous release. That is the difference between `analyze.py` /
+`oraclecmp.py` (merge mode: nothing may change) and `verify-release.py` /
+`oracle-release.py` (release mode: only the identity may move, and only
+toward the reference).
+
 ## Versioning
 
 Every commit bumps `.version` in `build.zig.zon` and adds a brief entry to

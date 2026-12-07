@@ -4,8 +4,8 @@
 // `speechSynthesis.getVoices()`, and creepjs reports the whole Speech block
 // "blocked".
 //
-// Shape follows the reference capture of Chrome-for-Testing 157.0.8103.38
-// on this machine (captures/reference-tier1-shapes.json):
+// Shape follows the reference capture of Chrome 158.0.8127.107 on this
+// machine (the original 157 capture was re-validated; shape unchanged):
 //   typeof "object"; getVoices() -> [] (voiceless host: reference Chrome
 //   answers the same); pending/speaking/paused = false; proto keys
 //   cancel/getVoices/onvoiceschanged/pause/paused/pending/resume/speak/

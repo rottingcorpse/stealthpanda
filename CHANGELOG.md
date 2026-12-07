@@ -11,6 +11,83 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 - **minor** (1.x.0) — new features or widened browser-API surface
 - **major** (x.0.0) — breaking changes
 
+## 1.3.0 — 2026-12-07
+
+- Claimed identity moved from Chrome `157.0.8103.38` to `158.0.8127.107`,
+  the Linux stable at the time of the capture. The capture is now committed
+  (`tools/sp-profile/`) instead of a gitignored instrument that no checkout
+  had, so the claim is re-derivable rather than inherited.
+- Fixed a self-contradiction that predated the milestone bump: the UA claimed
+  `Google Chrome` while `navigator.userAgentData.brands` and `Sec-Ch-Ua`
+  carried a Chromium-only two-brand list. Chrome 158 sends three
+  (`Chromium`;v=158, `Not.A/Brand`;v=24, `Google Chrome`;v=158), so the
+  fork does too. The Client Hints list is not masked by UA reduction, so
+  this pairing was readable from any fingerprinting script.
+- One source of truth for every version stamp: the UA, the brands, the CDP
+  `Browser.getVersion` `jsVersion`/`revision`, `/json/version`'s
+  `V8-Version`/`WebKit-Version`, and the per-destination Accept strings now
+  all derive from `src/stealth/profile_data.zig`. Previously the V8 version
+  and WebKit revision were hardcoded twice, and `Browser.getVersion.revision`
+  (`@9e6ded5a…`) disagreed with the hash `/json/version` advertised
+  (`@a733b5af…`) — a pairing no real Chrome produces, since Chrome reports
+  the same revision in both. Both now report `@03768130…` as Chrome 158 does.
+- `src/stealth/identity.zig` gains two coherence tests: the UA's
+  `Chrome/X.0.0.0` token must match the captured full version, a product
+  brand must be present, and the real (non-GREASE) brands must spell the
+  UA's milestone. The GREASE brand is deliberately exempt — its version is
+  unrelated to the milestone by construction.
+- WebGL extension lists re-derived against Chrome 158 and split into
+  version-gated and GPU-gated sets. `WEBGL_polygon_mode` is SwiftShader-only
+  on 158 and was being claimed by an Intel/ANGLE profile; it is gone, and
+  `WEBGL_shader_pixel_local_storage` (version-gated, was missing) is in.
+  WebGL1's list was already exactly Chrome 158's version-gated set.
+  `profile_data.zig` carried a second, dead copy of both lists (35/29 vs the
+  33/28 the contexts actually served); it is removed, so the module the
+  contexts answer from is the only one.
+- Window shape: added `HTMLInstallElement`, which Chrome 158 exposes on
+  desktop builds. The measured shape is now **259 of Chrome's 260**
+  `CSS*`/`SVG*`/`HTML*`/`WebGL*` globals, 0 extra; `HTMLFencedFrameElement`
+  is the one remaining gap and is listed as such in the support matrix.
+- Fixed the claimed window frame, which had been assumed rather than
+  measured. Chrome 158 reports `outerHeight - innerHeight == 87` (tabs +
+  omnibox) while the fork subtracted 144 px, so `outerHeight - innerHeight`
+  gave 144 where a real Chrome gives 87 — readable from any page.
+  `innerHeight`, `innerWidth`, `visualViewport.height` and
+  `documentElement.clientHeight` now derive from one pair of constants in
+  `src/stealth/identity.zig` and cannot drift apart. The 1px-per-side WM
+  border (`outerWidth - innerWidth == 2`) is kept deliberately: BladeBro's
+  `vectors.html` requires that delta to be non-zero and `<= 40`
+  ("outer-inner-width", "outerwidth-plausible"), and dropping it failed two
+  vectors outright.
+- The release gate drives the subject's window to the same 1600×900 BladeBro
+  pins for its stock reference (`Emulation.setDeviceMetricsOverride`), so
+  geometry is compared like-for-like instead of "maximized 1080p" against a
+  1600×900 window. The one remaining oracle divergence is `innerW` (1598 vs
+  1600): the two BladeBro instruments disagree by construction — `vectors.html`
+  demands a non-zero width delta, its oracle's WM-less Xvfb baseline reports
+  zero — and the audit suite is the one that scores.
+- `navigator.appVersion` now returns the UA minus its `Mozilla/` prefix, as
+  Chrome does, instead of a hardcoded platform token (`"5.0 (X11)"`). The old
+  value contradicted `navigator.userAgent` on the same object — a pairing no
+  real browser produces, and one the release gate surfaced. A unit test pins
+  the relationship so a future milestone bump cannot desync it.
+- `navigator.deviceMemory` now reports this machine's real tier (32) instead
+  of a stale 16. BladeBro's oracle flagged it as `dm` (stock 32, subject 16).
+- Verified after the change, against the same host's
+  `Chrome 158.0.8127.107`: `/json/version` and `Browser.getVersion` are
+  byte-identical to the reference's; navigation, XHR and image `Accept` and
+  `Sec-Ch-Ua` headers are byte-identical; `navigator.userAgentData.brands`,
+  the window shape and the WebGL1/2 extension lists match; 2633/2633 tests
+  pass.
+- Added `tools/release-gate.sh` (`make release-gate`) — full verification for
+  every released binary: BladeBro's 107-check vectors suite and differential
+  oracle, the audit boot self-check and consistency stamp, the window
+  interface inventory, WebGL prototype constants, TLS ClientHello shape, and
+  bot.sannysoft.com. `tools/stealth-check.sh` could not run from a clean
+  checkout because it depends on the private `instruments/` directory; this
+  gate reconstructs the same measurements from BladeBro v4.9.1 (used
+  unmodified, never vendored) so every release is verifiable.
+
 ## 1.2.0 — 2026-12-07
 
 - Merged upstream lightpanda `main` (`a7e2699e5`, 21 commits / 8 pull

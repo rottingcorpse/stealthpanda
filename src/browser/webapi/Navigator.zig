@@ -168,11 +168,20 @@ pub fn getAppCodeName(_: *const Navigator) []const u8 {
 }
 
 pub fn getAppVersion(_: *const Navigator) []const u8 {
-    return switch (builtin.target.os.tag) {
-        .macos => "5.0 (Macintosh)",
-        .windows => "5.0 (Windows)",
-        else => "5.0 (X11)",
-    };
+    // STEALTHPANDA: Chrome's appVersion is the UA with the "Mozilla/" prefix
+    // removed — `"5.0 (X11; Linux x86_64) AppleWebKit/537.36 … Chrome/158.…"`.
+    // The stock value up to now was a bare platform token ("5.0 (X11)"), which
+    // contradicts navigator.userAgent on the same object: any detector that
+    // compares the two sees a browser that cannot exist. Derived from the same
+    // capture as the UA so a milestone bump cannot desync it.
+    if (!stealth_identity.enabled) {
+        return switch (builtin.target.os.tag) {
+            .macos => "5.0 (Macintosh)",
+            .windows => "5.0 (Windows)",
+            else => "5.0 (X11)",
+        };
+    }
+    return stealth_identity.app_version;
 }
 
 pub fn getLanguage(_: *const Navigator, exec: *const Execution) []const u8 {
@@ -197,9 +206,11 @@ pub fn getHardwareConcurrency(_: *const Navigator) u32 {
 }
 
 pub fn getDeviceMemory(_: *const Navigator) f64 {
-    // Chrome quantizes deviceMemory; the tier on this host is 16.
+    // Chrome quantizes deviceMemory; the tier on this host is 32 (32 GiB
+    // installed, measured: Chrome 158.0.8127.107 reports 32 on the same
+    // machine — the previous 16 was a stale reading).
     // Stood-down (internal test) builds report the stock default of 8.
-    return if (stealth_identity.enabled) 16.0 else 8.0;
+    return if (stealth_identity.enabled) 32.0 else 8.0;
 }
 
 fn getMaxTouchPoints(_: *const Navigator) u32 {

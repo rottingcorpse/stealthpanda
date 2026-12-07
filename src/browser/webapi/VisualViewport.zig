@@ -45,12 +45,12 @@ pub fn getWidth(_: *const VisualViewport, frame: *Frame) u32 {
 }
 
 pub fn getHeight(_: *const VisualViewport, frame: *Frame) u32 {
-    // STEALTHPANDA: visual viewport == the claimed inner height (the
-    // browser-UI frame eats 142px) — oracle visualH parity.
+    // STEALTHPANDA: visual viewport == the claimed inner height, from the
+    // shared frame constant (Chrome 158: outer 900 -> inner 813).
     // Stood-down (internal test) builds report the stock viewport height.
     const h = frame.page.getViewport().height;
     if (!stealth_identity.enabled) return h;
-    return if (h > 144) h - 144 else h;
+    return if (h > stealth_identity.frame_ui_height) h - stealth_identity.frame_ui_height else h;
 }
 
 pub const JsApi = struct {

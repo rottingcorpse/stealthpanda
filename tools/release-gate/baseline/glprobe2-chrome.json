@@ -1,0 +1,161 @@
+{
+ "gl1": {
+  "cls": "WebGLRenderingContext",
+  "version": "WebGL 1.0 (OpenGL ES 2.0 Chromium)",
+  "sl": "WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)",
+  "unmasked_before": [
+   "null",
+   "null"
+  ],
+  "unmasked_after": [
+   "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+   "Google Inc. (Google)"
+  ],
+  "vendor_after": "Google Inc. (Google)",
+  "errors": {
+   "initial": "0 then 0",
+   "beforeExt": "1280 then 0",
+   "afterExt": "0 then 0",
+   "afterBogus": "1280 then 0",
+   "afterBinding": "null err 0 then 0"
+  },
+  "maxSamples": "null",
+  "bogus": [
+   "null",
+   "null",
+   "null"
+  ],
+  "bits": {
+   "sub": "4",
+   "red": "8",
+   "green": "8",
+   "blue": "8",
+   "alpha": "8",
+   "depth": "24",
+   "stencil": "0"
+  },
+  "viewport": "[object Int32Array]:[8192,8192]",
+  "point": "[object Float32Array]:[1,1023]",
+  "line": "[object Float32Array]:[1,1]",
+  "maxTex": "8192",
+  "maxCube": "16384",
+  "maxRB": "8192",
+  "samples": "4",
+  "sampleBuffers": "1",
+  "state": {
+   "blend": "bool:false",
+   "depthTest": "bool:false",
+   "depthWritemask": "bool:true",
+   "dither": "bool:true",
+   "scissorTest": "bool:false",
+   "cullFace": "bool:false",
+   "stencilTest": "bool:false",
+   "activeTexture": "33984"
+  },
+  "consts": {
+   "sub": 3408,
+   "stencil": 3415,
+   "maxRB": "number",
+   "samples": "number"
+  },
+  "extInfo": {
+   "WEBGL_debug_renderer_info": "object true [object WebGLDebugRendererInfo] Object",
+   "WEBGL_lose_context": "object true [object WebGLLoseContext] Object",
+   "EXT_texture_filter_anisotropic": "object true [object EXTTextureFilterAnisotropic] Object",
+   "WEBGL_debug_shaders": "object true [object WebGLDebugShaders] Object"
+  },
+  "maxCombined": "64",
+  "maxVertexAttribs": "16",
+  "maxVertUni": "4096",
+  "maxVary": "31",
+  "maxFragUni": "4096"
+ },
+ "gl2": {
+  "cls": "WebGL2RenderingContext",
+  "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+  "sl": "WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)",
+  "unmasked_before": [
+   "null",
+   "null"
+  ],
+  "unmasked_after": [
+   "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+   "Google Inc. (Google)"
+  ],
+  "vendor_after": "Google Inc. (Google)",
+  "errors": {
+   "initial": "0 then 0",
+   "beforeExt": "1280 then 0",
+   "afterExt": "0 then 0",
+   "afterBogus": "1280 then 0",
+   "afterBinding": "null err 0 then 0"
+  },
+  "maxSamples": "4",
+  "bogus": [
+   "null",
+   "null",
+   "null"
+  ],
+  "bits": {
+   "sub": "4",
+   "red": "8",
+   "green": "8",
+   "blue": "8",
+   "alpha": "8",
+   "depth": "24",
+   "stencil": "0"
+  },
+  "viewport": "[object Int32Array]:[8192,8192]",
+  "point": "[object Float32Array]:[1,1023]",
+  "line": "[object Float32Array]:[1,1]",
+  "maxTex": "8192",
+  "maxCube": "16384",
+  "maxRB": "8192",
+  "samples": "4",
+  "sampleBuffers": "1",
+  "state": {
+   "blend": "bool:false",
+   "depthTest": "bool:false",
+   "depthWritemask": "bool:true",
+   "dither": "bool:true",
+   "scissorTest": "bool:false",
+   "cullFace": "bool:false",
+   "stencilTest": "bool:false",
+   "activeTexture": "33984"
+  },
+  "consts": {
+   "sub": 3408,
+   "stencil": 3415,
+   "maxRB": "number",
+   "samples": "number"
+  },
+  "extInfo": {
+   "WEBGL_debug_renderer_info": "object true [object WebGLDebugRendererInfo] Object",
+   "WEBGL_lose_context": "object true [object WebGLLoseContext] Object",
+   "EXT_texture_filter_anisotropic": "object true [object EXTTextureFilterAnisotropic] Object",
+   "WEBGL_debug_shaders": "object true [object WebGLDebugShaders] Object"
+  },
+  "maxCombined": "64",
+  "maxVertexAttribs": "16",
+  "maxVertUni": "4096",
+  "maxVary": "31",
+  "maxFragUni": "4096",
+  "gl2only": {
+   "maxSamples": "4",
+   "maxDrawBuffers": "8",
+   "maxColorAttachments": "8",
+   "max3D": "2048",
+   "maxArrayLayers": "2048",
+   "maxTFAttribs": "4",
+   "rasterizerDiscard": "bool:false",
+   "tfActive": "bool:false",
+   "tfPaused": "bool:false"
+  }
+ },
+ "globals": "WebGLDebugRendererInfo:undefined WebGLLoseContext:undefined WEBGLDebugRendererInfo:undefined WEBGL_debug_renderer_info:undefined WEBGL_lose_context:undefined",
+ "protoMembers": {
+  "gl1": 444,
+  "gl2": 793
+ },
+ "worker": "pending"
+}

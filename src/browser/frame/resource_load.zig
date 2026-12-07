@@ -21,6 +21,7 @@
 // load/error event reflects the real HTTP status.
 
 const lp = @import("lightpanda");
+const stealth = @import("../../stealth/identity.zig");
 
 const URL = @import("../URL.zig");
 const Frame = @import("../Frame.zig");
@@ -97,8 +98,9 @@ pub fn image(frame: *Frame, img: *Element.Html.Image, src: []const u8) !void {
         // Part of mimicking the real request: origins that content-negotiate
         // (or that turn away clients which don't look like browsers) key off
         // exactly this header.
-        // STEALTHPANDA: Chrome 157 image accept (reference capture; jxl first).
-        try transfer.setHeader("Accept", "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8", .{});
+        // STEALTHPANDA: the claimed identity's image accept, from the same
+        // capture (jxl first). Unchanged between Chrome 157 and 158.
+        try transfer.setHeader("Accept", stealth.capture.accept_image, .{});
         try frame.headersForRequest(transfer, .{});
     }
 

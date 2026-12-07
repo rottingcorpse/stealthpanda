@@ -72,6 +72,28 @@ jobs:
       - name: zig build
         run: zig build -Dsnapshot_path=../../snapshot.bin -Dprebuilt_v8_path=v8/libc_v8.a -Doptimize=fast -Dorderfile=orderfile/lightpanda.ld ${{ matrix.cpu_flag }} ${{ env.VERSION_FLAG }}
 
+      # STEALTHPANDA: full release verification before the binary is published.
+      # Every tag must pass the fork's release gate (BladeBro's vectors audit
+      # and differential oracle, audit self-check and consistency stamp, window
+      # shape, WebGL constants, TLS ClientHello, bot.sannysoft.com). Linux
+      # x86_64 only: the gate needs a same-host Chrome reference and Xvfb, so
+      # it runs on the one runner that has both.
+      - name: Release gate
+        if: matrix.arch == 'x86_64'
+        env:
+          BLADEBRO_DIR: ${{ github.workspace }}/.bladebro
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb
+          # The reference browser and the gate's instruments. BladeBro is used
+          # unmodified and is not vendored into this repository.
+          wget -q -O /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+          sudo apt-get install -y -qq /tmp/chrome.deb
+          git clone -q --depth 1 --branch v4.9.1 https://github.com/dondai44423/bladebro.git "$BLADEBRO_DIR"
+          node --version
+          ./tools/release-gate.sh zig-out/bin/stealthpanda "${{ env.RELEASE }}"
+
       # Reference partials for the docs site, pulled daily by its
       # browser-reference workflow. A debug build: the output doesn't depend
       # on the optimize mode, it compiles far faster than ReleaseFast, and its

@@ -931,12 +931,14 @@ pub fn getScrollY(self: *const Window) u32 {
 
 pub fn getInnerWidth(self: *const Window, frame: *Frame) u32 {
     const w = self.iframeViewport(.width) orelse frame.page.getViewport().width;
-    // STEALTHPANDA: claimed WM-framed maximized window: inner = screen
-    // minus 2px side borders (oracle baseline is WM-less Xvfb, diff=0 —
-    // that delta is documented-EXPECTED geometry, bladebro's own class).
+    // STEALTHPANDA: the claimed window has a 1px WM side border on each side,
+    // so a page sees `outerWidth - innerWidth == 2`. BladeBro's vectors.html
+    // requires that delta to be non-zero and <= 40 — a WM-less display reports
+    // 0 and fails two vectors — so the border is part of the claim, and it
+    // lives with the rest of the frame model in src/stealth/identity.zig.
     // Stood-down (internal test) builds report the stock inner == viewport.
     if (!stealth_identity.enabled) return w;
-    return if (w > 2) w - 2 else w;
+    return if (w > stealth_identity.frame_border_x) w - stealth_identity.frame_border_x else w;
 }
 
 // Faux-layout viewport height, used to decide whether an element is already
@@ -944,11 +946,12 @@ pub fn getInnerWidth(self: *const Window, frame: *Frame) u32 {
 pub fn getInnerHeight(self: *const Window, frame: *Frame) u32 {
     if (self.iframeViewport(.height)) |h| return h;
     const h = frame.page.getViewport().height;
-    // STEALTHPANDA: claimed browser-UI frame = 142px (tabs + omnibox) on a
-    // maximized screen (oracle baseline reports 936 for its 1079 outer).
+    // STEALTHPANDA: claimed browser-UI frame, measured from Chrome 158
+    // (outer 900 -> inner 813). Reads the shared constant so innerHeight,
+    // visualViewport.height and documentElement.clientHeight cannot drift.
     // Stood-down (internal test) builds report the stock inner == viewport.
     if (!stealth_identity.enabled) return h;
-    return if (h > 144) h - 144 else h;
+    return if (h > stealth_identity.frame_ui_height) h - stealth_identity.frame_ui_height else h;
 }
 
 // The viewport of a window inside an iframe is the iframe's box.

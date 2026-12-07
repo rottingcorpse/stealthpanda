@@ -5,6 +5,9 @@ claim points at a re-runnable instrument; everything not verified is
 listed as a gap. No perfect claims. Format follows BladeBro's
 SUPPORT-MATRIX.md. Local verification: 2026-11-10, Chrome 157.0.8103.38
 reference (Linux x86_64), StealthPanda built from this repository.
+Claimed identity regenerated 2026-12-07 from Chrome 158.0.8127.107, the
+Linux stable of that day, via `tools/sp-profile/capture.mjs`; the
+2026-12-07 re-run below measures every surface against that same binary.
 Re-verified 2026-12-06 after merging upstream lightpanda fb8330e8a and
 the StealthPanda rebrand (1.0.0 -> 1.1.0): BladeBro v4.9.1 audit suite
 (107 checks) and the full internal test suite re-run; the other
@@ -25,30 +28,30 @@ benchmark.
 
 | Instrument | Origin | What it measures | Result |
 |---|---|---|---|
-| Audit suite (`tests/vectors.html`) | BladeBro, run unmodified | webdriver/workers/WebGL/UA/geometry/console-trap/native-toString checks | **107/107** on BladeBro v4.9.1, re-run 2026-12-06 after the upstream merge + rebrand (StealthPanda 1.1.0) and 2026-12-07 after the 1.2.0 merge, every PASS row unchanged. Earlier: 103/103 on the 111-check suite of its day (real Chrome on the same host: 92/100 — 8 checks pin a different GPU profile) |
-| 99-probe differential oracle | BladeBro design | probe-by-probe diff vs. real Chrome on the same machine | **80 identical / 19 expected / 0 divergent** (2026-11-10). The v4.9.1 battery has 102 probes — `winSyms`, `gl1UnenabledRenderer` and `gl1MaxSamples` joined on 2026-11-17; 1.1.3 failed the two WebGL1 ones. 2026-12-07 re-run, against that machine's stock Chrome 158 under BladeBro's default stock window: **77 identical / 17 expected / 8 divergent**, the 8 all being the stock baseline's identity and geometry (Chrome 158 against the claimed 157, a 1600×900 window against the pinned 1920×1080 frame, that host's RAM for `deviceMemory`) |
-| Stealth Bench V1 | BladeBro, run unmodified | 80 production sites, 11 anti-bot vendors, visit-plus-browse | **72/80 (90%)**; BladeBro's published score: 68/80 |
-| bot.sannysoft.com | public detector | UA/WebDriver/plugins/WebGL battery | **57/57 all pass** |
-| Window-shape diff | this fork | every `SVG*`/`HTML*`/`CSS*`/`WebGL*` window class vs. Chrome | **259/259, 0 missing / 0 extra** (2026-11-10). 2026-12-07, own-property filter, against Chrome 158: 258 of its 260, 0 extra — `HTMLFencedFrameElement` and `HTMLInstallElement` are absent; unchanged by the 1.2.0 merge |
+| Audit suite (`tests/vectors.html`) | BladeBro, run unmodified | webdriver/workers/WebGL/UA/geometry/console-trap/native-toString checks | **107/107** on BladeBro v4.9.1; re-run 2026-12-07 on 1.3.0, every PASS row unchanged. Earlier: 107/107 on 1.2.0 and 1.1.0, and 103/103 on the 111-check suite of its day (real Chrome on the same host: 92/100 — 8 checks pin a different GPU profile) |
+| 102-probe differential oracle | BladeBro design | probe-by-probe diff vs. real Chrome on the same machine | The v4.9.1 battery has **102 probes** (`winSyms`, `gl1UnenabledRenderer` and `gl1MaxSamples` joined on 2026-11-17). **2026-12-07, 1.3.0: 86 identical / 16 expected / 1 divergent** against this host's Chrome 158.0.8127.107, both sides pinned to a 1600×900 window (BladeBro's own geometry control). The single divergence is `innerW` (1598 vs 1600): the claim keeps a 1px-per-side WM border because `vectors.html` requires `outerWidth != innerWidth` (delta 1..40), while BladeBro's oracle baseline is WM-less (delta 0) — the two instruments contradict each other and the audit suite is the one that scores. Earlier: 80 / 19 / 0 on the 99-probe battery (2026-11-10), and 77 / 17 / 8 during the 1.2.0 re-run before the identity was regenerated |
+| Stealth Bench V1 | BladeBro, run unmodified | 80 production sites, 11 anti-bot vendors, visit-plus-browse | **72/80 (90%)**; BladeBro's published score: 68/80. Measured 2026-11-10; not re-run for 1.3.0 |
+| bot.sannysoft.com | public detector | UA/WebDriver/plugins/WebGL battery | **56/57** rows pass (2026-12-07); the one failure is `Broken Image Dimensions = 0x0`, present in every recorded run and in real Chrome's baseline |
+| Window-shape diff | this fork | every `SVG*`/`HTML*`/`CSS*`/`WebGL*` window class vs. Chrome | **259 of Chrome's 260** native-code family globals vs headful Chrome 158.0.8127.107 (2026-12-07), 0 extra — `HTMLFencedFrameElement` is the one known gap |
 | WebGL surface | this fork, Chrome side-by-side (2026-12-07) | prototype constants (name, value, order, attributes); fresh-context `getParameter` for every constant; null returns | **constants 298/298 (WebGL1) and 559/559 (WebGL2) identical to Chrome 158** (names, values, order, attributes); every fresh-context answer identical except GPU-dependent limits and the canvas-dependent `VIEWPORT` / `SCISSOR_BOX`; the two v4.9.1 oracle probes answered as Chrome |
 | bot.sannysoft.com (2026-12-07) | public detector | row diff of the result table, 1.1.3 against 1.2.0 | **57 rows, identical** |
 | TLS ClientHello (2026-12-07) | local TLS 1.3 echo, 1.1.3 against 1.2.0 | ciphers, extensions, groups, key shares, signature algorithms, ALPN | **identical**; ciphers, groups, versions and ALPN equal to Chrome 158's |
 | Subresource header capture | this fork | per-destination request headers (main/iframe/script/css/img/fetch/xhr) | **all destinations Chrome-exact** |
 | Audio decomposition | this fork | oscillator/compressor offline-render sums vs. Chrome | **bit-exact** (oscSum/oscMin/oscMax/compSum identical) |
-| Performance benchmark | this fork | startup/nav/JS/DOM/RSS vs. pristine upstream | **cost-neutral** (+0.3%/−0.2%/−6.5%/−1.8%/+0.1%) |
+| Performance benchmark | this fork | startup/nav/JS/DOM/RSS vs. pristine upstream | **cost-neutral** (+0.3%/−0.2%/−6.5%/−1.8%/+0.1%). Measured 2026-11-10; not re-run for 1.3.0 |
 
 ## Surface to verification
 
 | Surface | Verified by | Status |
 |---|---|---|
-| Claimed identity (UA, client hints, sec-ch-ua, CDP /json/version) | oracle, sannysoft, audit | ✅ Chrome 157 coherent on every surface |
+| Claimed identity (UA, client hints, sec-ch-ua, CDP /json/version) | oracle, sannysoft, audit, byte-diff vs the reference binary | ✅ Chrome 158.0.8127.107 coherent on every surface, byte-identical headers |
 | WebIDL arity/receiver error messages | oracle (behavior.control pins) | ✅ Chrome-exact messages |
 | Permission query microtask ordering | oracle | ✅ deferred, spec-order |
 | Window geometry | audit | ✅ framed-window model |
-| Window class inventory (CSSOM/SVG/HTML/WebGL) | window-shape diff | ✅ 259/259 |
+| Window class inventory (CSSOM/SVG/HTML/WebGL) | window-shape diff | ✅ 259 of Chrome's 260 globals vs headful Chrome 158 (2026-12-07), 0 extra; `HTMLFencedFrameElement` missing |
 | WebGL `getParameter` native shape (null returns, extension gating, one extension object per context, GL state defaults, prototype constants) | v4.9.1 oracle battery, unit tests, Chrome side-by-side | ✅ since 1.2.0 |
 | Canvas 2D fingerprint | audit (canvas-stable, per-drawing-unique) | ✅ stable and unique; ⚠️ content differs from Chrome's Skia raster (no rendering engine) |
-| WebGL1/WebGL2 profile | audit, sannysoft, worker/iframe propagation | ✅ coherent Intel UHD 770 in window+worker+iframe |
+| WebGL1/WebGL2 profile | audit, sannysoft, worker/iframe propagation | ✅ coherent Intel UHD 770 in window+worker+iframe; extension lists are Chrome 158's version-gated set (33 WebGL1 / 28 WebGL2), re-derived 2026-12-07 |
 | WebAudio fingerprint | audio decomposition | ✅ bit-exact |
 | Workers (blob:/data:) | audit (worker alive/UA/tostring) | ✅ execute and answer |
 | Subresource loading (css/img/iframe/worker) | header capture + behavioral | ✅ Chrome-shaped loads and headers |

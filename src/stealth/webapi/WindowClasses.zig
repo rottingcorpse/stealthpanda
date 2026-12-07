@@ -70,6 +70,7 @@ pub fn registerTypes() []const type {
         CSSVariableReferenceValue,
         HTMLCameraElement,
         HTMLGeolocationElement,
+        HTMLInstallElement,
         HTMLMenuElement,
         HTMLMicrophoneElement,
         HTMLSelectedContentElement,
@@ -884,6 +885,21 @@ pub const HTMLGeolocationElement = struct {
 
         pub const Meta = struct {
             pub const name = "HTMLGeolocationElement";
+            pub var class_id: bridge.ClassId = undefined;
+        };
+    };
+};
+
+/// HTMLInstallElement � presence-grade (Chrome window global). Chrome 158
+/// exposes it on desktop builds; the fork's window shape was missing it.
+pub const HTMLInstallElement = struct {
+    _pad: bool = false,
+
+    pub const JsApi = struct {
+        pub const bridge = js.Bridge(HTMLInstallElement);
+
+        pub const Meta = struct {
+            pub const name = "HTMLInstallElement";
             pub var class_id: bridge.ClassId = undefined;
         };
     };

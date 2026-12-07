@@ -1794,13 +1794,16 @@ fn viewportAxis(self: *Element, frame: *Frame, comptime axis: Axis) ?f64 {
     // fixes jstracker's uiContourMap which attempts to tile the clientHeight
     // of the body. (https://github.com/lightpanda-io/browser/issues/3251)
     const viewport = frame.page.getViewport();
-    // STEALTHPANDA: the root's client box is the claimed INNER size (the
-    // browser-UI frame eats 142px of height) — docClientH parity.
+    // STEALTHPANDA: the root's client box is the claimed INNER size, from the
+    // shared frame constant (Chrome 158: outer 900 -> inner 813).
     // Stood-down (internal test) builds report the stock viewport height.
     if (!stealth_identity.enabled) {
         return @floatFromInt(if (axis == .width) viewport.width else viewport.height);
     }
-    const h = if (viewport.height > 144) viewport.height - 144 else viewport.height;
+    const h = if (viewport.height > stealth_identity.frame_ui_height)
+        viewport.height - stealth_identity.frame_ui_height
+    else
+        viewport.height;
     return @floatFromInt(if (axis == .width) viewport.width else h);
 }
 

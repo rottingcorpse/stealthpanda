@@ -1111,8 +1111,8 @@ pub fn buildJSONVersionResponse(app: *const App, ws_url: []const u8) ![]const u8
         "\"Browser\": \"Chrome/" ++ stealth_identity.ua_full_version ++ "\", " ++
         "\"Protocol-Version\": \"1.3\", " ++
         "\"User-Agent\": \"" ++ stealth_identity.user_agent ++ "\", " ++
-        "\"V8-Version\": \"15.7.112.23\", " ++
-        "\"WebKit-Version\": \"537.36 (@a733b5afbb3ba618844ff8876b89ad1a774b2f18)\", " ++
+        "\"V8-Version\": \"" ++ stealth_identity.js_version ++ "\", " ++
+        "\"WebKit-Version\": \"537.36 (" ++ stealth_identity.webkit_revision ++ ")\", " ++
         "\"webSocketDebuggerUrl\": {f}" ++
         "}}";
     const stock_body_format =

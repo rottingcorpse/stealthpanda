@@ -20,6 +20,10 @@
 const std = @import("std");
 const profile = @import("profile_data.zig");
 
+/// Re-exported so header builders (Config) can read the capture without a
+/// second import path or a duplicate literal.
+pub const capture = profile;
+
 /// STEALTHPANDA: runtime master switch for the identity layer.
 /// Production builds leave it true (Chrome-shaped identity everywhere).
 /// The internal test suite (src/test_runner.zig) sets it to false so the
@@ -45,7 +49,8 @@ pub const architecture = "x86";
 pub const bitness = "64";
 pub const model = "";
 pub const mobile = false;
-/// Observed: real Chrome 157 on desktop Linux answers "" here.
+/// Observed: real desktop Chrome on Linux answers "" here (re-checked
+/// against 158.0.8127.107).
 pub const platform_version = "";
 pub const form_factors = [_][]const u8{"Desktop"};
 pub const wow64 = false;
@@ -70,7 +75,13 @@ pub const brand_table = blk: {
     break :blk arr;
 };
 
-/// `Sec-Ch-Ua` value: `"Chromium";v="157", "Not-A.Brand";v="99"`.
+/// CDP `Browser.getVersion` stamps, from the same capture as the UA. Both
+/// the CDP handler and `/json/version` read these, so a milestone bump
+/// touches one file.
+pub const js_version: []const u8 = profile.js_version;
+pub const webkit_revision: []const u8 = profile.webkit_revision;
+
+/// `Sec-Ch-Ua` value, built from the captured brand table.
 pub const sec_ch_ua: []const u8 = blk: {
     var out: []const u8 = "";
     for (brand_table, 0..) |b, i| {
@@ -93,7 +104,115 @@ pub const sec_ch_ua_full_version_list: []const u8 = blk: {
 pub const sec_ch_ua_platform: []const u8 = "\"Linux\"";
 pub const sec_ch_ua_mobile: []const u8 = "?0";
 
+/// The claimed browser window frame. Measured from Chrome 158.0.8127.107 on a
+/// WM-managed X display: `outerHeight - innerHeight == 87` (tabs + omnibox at
+/// 100% zoom) and a 1px WM side border on each side, i.e. `outerWidth -
+/// innerWidth == 2`. BladeBro's vectors.html requires that horizontal delta to
+/// be non-zero and <= 40 ("outer-inner-width", "outerwidth-plausible"), which
+/// is what a window manager produces; a WM-less display reports 0 and fails
+/// them. These constants are the single source for every place that derives an
+/// inner/visual size, so they cannot drift apart.
+pub const frame_ui_height: u32 = 87;
+pub const frame_border_x: u32 = 2;
+
+/// `navigator.appVersion` — Chrome answers with its UA minus the `Mozilla/`
+/// prefix, so it is derived from the same capture rather than restated.
+/// A bare platform token here ("5.0 (X11)") contradicts the UA on the same
+/// navigator object, which no real Chrome does.
+pub const app_version: []const u8 = blk: {
+    const prefix = "Mozilla/";
+    if (std.mem.startsWith(u8, profile.user_agent, prefix)) {
+        break :blk profile.user_agent[prefix.len..];
+    }
+    break :blk profile.user_agent;
+};
+
 test "sec_ch_ua shape" {
     try std.testing.expect(std.mem.indexOf(u8, sec_ch_ua, "\";v=\"") != null);
     try std.testing.expectEqualStrings(profile.user_agent, user_agent);
+}
+
+// Cross-surface coherence. A fingerprint is only as good as its weakest
+// pair: a UA that says one milestone while the client hints or the CDP
+// stamps say another is a first-order tell, and so is a brand list that
+// cannot have produced the product name in the UA. Every one of these has
+// regressed at least once by hand-editing one surface and not the rest, so
+// the build fails rather than trusting review.
+test "claimed identity is coherent on every surface" {
+    const testing = std.testing;
+
+    // UA major == every real-brand major. The GREASE entry is excluded by
+    // name: its version is deliberately unrelated to the Chrome milestone
+    // (that is what makes it GREASE), so pinning it to the UA would be the
+    // incoherence, not the fix.
+    for (profile.brands_major) |b| {
+        if (std.mem.startsWith(u8, b.brand, "Not")) continue;
+        try testing.expectEqualStrings(ua_major, b.major);
+    }
+    for (profile.brands_full_versions) |bf| {
+        if (std.mem.startsWith(u8, bf[0], "Not")) continue;
+        try testing.expectEqualStrings(ua_full_version, bf[1]);
+    }
+
+    // The UA names a product brand that the hint list also carries: Chrome
+    // never advertises a `Google Chrome/…` UA with a Chromium-only brand
+    // list. Two real brands + the GREASE entry is Chrome's desktop shape.
+    try testing.expectEqual(3, profile.brands_major.len);
+    var has_product_brand = false;
+    for (profile.brands_major) |b| {
+        if (std.mem.eql(u8, b.brand, "Google Chrome")) has_product_brand = true;
+    }
+    try testing.expect(has_product_brand);
+
+    // Sec-Ch-Ua must quote the same majors as the brand list, in order.
+    const expected: []const u8 = comptime blk: {
+        var out: []const u8 = "";
+        for (brand_table, 0..) |b, i| {
+            const sep: []const u8 = if (i == 0) "" else ", ";
+            out = out ++ sep ++ "\"" ++ b.brand ++ "\";v=\"" ++ b.major ++ "\"";
+        }
+        break :blk out;
+    };
+    try testing.expectEqualStrings(expected, sec_ch_ua);
+
+    // The CDP stamps share the capture, so they must not be empty and the
+    // V8 major tracks the Chrome milestone in a way no detector can call
+    // impossible: same capture, same file, so just require presence.
+    try testing.expect(js_version.len > 0);
+    try testing.expect(std.mem.startsWith(u8, webkit_revision, "@"));
+
+    // Accept strings are version-bearing too: the document one must still
+    // carry Chrome's signed-exchange tail, the image one the jxl head.
+    try testing.expect(std.mem.indexOf(u8, profile.accept_document, "application/signed-exchange") != null);
+    try testing.expect(std.mem.startsWith(u8, profile.accept_image, "image/jxl"));
+}
+
+// `navigator.appVersion` and `navigator.userAgent` are read together by
+// fingerprinting scripts; Chrome keeps appVersion equal to userAgent minus the
+// "Mozilla/" prefix. A hardcoded platform token ("5.0 (X11)") makes the pair
+// impossible, so the relationship is asserted here.
+test "appVersion is the UA without the Mozilla prefix" {
+    const testing = std.testing;
+    try testing.expect(std.mem.startsWith(u8, user_agent, "Mozilla/"));
+    try testing.expectEqualStrings(user_agent["Mozilla/".len..], app_version);
+}
+
+// The UA and the captured version must agree: `Chrome/X.0.0.0` in the UA is
+// the reduced form of `ua_full_version`, so a bump that edits one and not
+// the other leaves a UA claiming a milestone the client hints contradict.
+// This is the exact failure the fork shipped (Chrome UA + Chromium-only
+// brands), so it is asserted rather than reviewed.
+test "UA version token matches the captured full version" {
+    const testing = std.testing;
+
+    const ua_reduced = "Chrome/" ++ ua_major ++ ".0.0.0";
+    try testing.expect(std.mem.indexOf(u8, user_agent, ua_reduced) != null);
+    try testing.expect(std.mem.indexOf(u8, ua_full_version, ua_major ++ ".") == 0);
+
+    // ... and the product brand must spell the same milestone.
+    for (brand_table) |b| {
+        if (std.mem.startsWith(u8, b.brand, "Not")) continue;
+        try testing.expectEqualStrings(ua_major, b.major);
+        try testing.expectEqualStrings(ua_full_version, b.full);
+    }
 }

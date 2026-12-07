@@ -1244,10 +1244,11 @@ pub const HttpHeaders = struct {
     const default_locale: [:0]const u8 = "en-US";
 
     // Document-navigation Accept value Chrome sends.
-    // STEALTHPANDA: Chrome 157's exact document accept (captured from the
-    // reference binary; includes the jxl/avif/webp/apng image tail and
-    // the signed-exchange suffix).
-    pub const navigation_accept: [:0]const u8 = "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7";
+    // STEALTHPANDA: the claimed identity's exact document accept, from the
+    // capture in src/stealth/profile_data.zig (includes the jxl/avif/webp/
+    // apng image tail and the signed-exchange suffix). Unchanged between
+    // Chrome 157 and 158 on Linux.
+    pub const navigation_accept: [:0]const u8 = stealth.capture.accept_document;
 
     user_agent: [:0]const u8, // User agent value (e.g. "StealthPanda/1.0")
 

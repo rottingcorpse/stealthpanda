@@ -4,9 +4,11 @@
 // Stock lightpanda answers getParameter() with "" for everything — creepjs
 // reports the entire WebGL block "blocked" and bot.sannysoft shows "Canvas
 // has no webgl context". This module supplies ONE internally-coherent
-// profile: a Linux desktop Chrome 157 machine with Intel Alder Lake
-// integrated graphics (ADL GT2) via ANGLE/OpenGL, the same profile class
-// bladebro's vectors.html pins (their Intel-captured branch).
+// profile: a Linux desktop Chrome machine with Intel Alder Lake integrated
+// graphics (ADL GT2) via ANGLE/OpenGL, the same profile class bladebro's
+// vectors.html pins (their Intel-captured branch). Re-measured against
+// Chrome 158.0.8127.107 on 2026-12-07: the version-gated extension lists
+// below are that capture's lists, not the previous milestone's.
 //
 // Coherence rules this profile maintains (all cross-checkable by detectors):
 //   - UNMASKED_RENDERER matches the GPU family in UNMASKED_VENDOR
@@ -81,9 +83,11 @@ pub fn parameterInt(pname: u32) ?u32 {
 pub const max_combined_texture_image_units: u32 = 64; // 35661
 pub const max_texture_max_anisotropy: u32 = 16; // EXT_texture_filter_anisotropic
 
-/// WebGL1 extension list — EXACT reference capture (Chrome 157, this
-/// machine; 33 entries). EXT_shader_texture_lod and WEBGL_polygon_mode are
-/// absent (bladebro's gl-ext-filtered pin, and true in the capture too).
+/// WebGL1 extension list — version-gated set, measured on Chrome
+/// 158.0.8127.107 (2026-12-07) against both a SwiftShader and a Mesa/ANGLE
+/// Intel capture. 33 entries. EXT_shader_texture_lod and WEBGL_polygon_mode
+/// are GPU-gated (SwiftShader-only), so a fixed desktop profile must not
+/// claim them.
 pub const webgl1_extensions = [_][]const u8{
     "ANGLE_instanced_arrays",
     "EXT_blend_minmax",
@@ -120,8 +124,10 @@ pub const webgl1_extensions = [_][]const u8{
     "WEBGL_multi_draw",
 };
 
-/// WebGL2 extension list — EXACT reference capture (28 entries, no
-/// OVR_multiview2).
+/// WebGL2 extension list — version-gated set, measured the same way. 28
+/// entries. WEBGL_polygon_mode was here before and is SwiftShader-only on
+/// Chrome 158 — claiming it on an Intel/ANGLE profile is a contradiction a
+/// detector can read straight from getSupportedExtensions().
 pub const webgl2_extensions = [_][]const u8{
     "EXT_clip_control",
     "EXT_color_buffer_float",
@@ -149,7 +155,7 @@ pub const webgl2_extensions = [_][]const u8{
     "WEBGL_debug_shaders",
     "WEBGL_lose_context",
     "WEBGL_multi_draw",
-    "WEBGL_polygon_mode",
+    "WEBGL_shader_pixel_local_storage",
     "WEBGL_stencil_texturing",
 };
 

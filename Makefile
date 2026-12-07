@@ -78,7 +78,7 @@ help:
 
 # $(ZIG) commands
 # ------------
-.PHONY: build build-v8-snapshot build-dev download-v8 run run-release test fmt test-completion-bash coverage bench data end2end clean
+.PHONY: build build-v8-snapshot build-dev download-v8 run run-release test release-gate fmt test-completion-bash coverage bench data end2end clean
 
 ## Download the prebuilt V8 libraries (skips the 10+ min source build)
 download-v8:
@@ -152,6 +152,11 @@ run-debug: build-dev
 
 test:
 	TEST_FILTER="$(or $(F),$(TEST_FILTER))" $(ZIG) build $(ZIGFLAGS) test -freference-trace
+
+## Full release verification (vectors, oracle, WebGL, TLS, detector).
+## Run for every version before it ships: make release-gate LABEL=1.3.0
+release-gate: build
+	@./tools/release-gate.sh ./zig-out/bin/stealthpanda "$(or $(LABEL),$(shell grep -oP '(?<=\.version = ")[^"]+' build.zig.zon))"
 
 ## Check formatting
 fmt:

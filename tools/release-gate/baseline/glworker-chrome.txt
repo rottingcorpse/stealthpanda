@@ -1,0 +1,1 @@
+{"globals":"WebGLDebugRendererInfo:undefined WebGLLoseContext:undefined WEBGLDebugRendererInfo:undefined WEBGL_debug_renderer_info:undefined","cls":"WebGLRenderingContext","before":"null","extTag":"[object WebGLDebugRendererInfo]","same":true,"after":"ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)","maxSamples":"null"}

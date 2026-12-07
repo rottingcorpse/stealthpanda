@@ -196,6 +196,29 @@ else
   skip_job mcp-smoke "--fast"
 fi
 
+# ---- release gate ---------------------------------------------------------
+# The fork's release verification: BladeBro's vectors audit, the differential
+# oracle, the audit boot self-check and consistency stamp, window shape,
+# WebGL constants, TLS ClientHello and bot.sannysoft.com. Run for every
+# version before it ships. Needs a BladeBro v4.9.1 checkout ($BLADEBRO_DIR),
+# Chrome and Xvfb; reports SKIP when they are absent rather than passing
+# vacuously.
+RELEASE_BIN=""
+for c in zig-out/bin/stealthpanda; do [ -x "$c" ] && RELEASE_BIN="$c"; done
+if [ "$FAST" -ne 0 ]; then
+  skip_job release-gate "--fast"
+elif [ -z "$RELEASE_BIN" ]; then
+  skip_job release-gate "no release binary (run e2e-build-release/make build first)"
+elif ! command -v node >/dev/null 2>&1; then
+  skip_job release-gate "node not on PATH (the harness needs node >= 22)"
+elif [ ! -d "${BLADEBRO_DIR:-/tmp/opencode/bladebro-upstream}/tools/diff_oracle" ]; then
+  skip_job release-gate "no BladeBro v4.9.1 checkout (set BLADEBRO_DIR)"
+elif ! command -v Xvfb >/dev/null 2>&1; then
+  skip_job release-gate "Xvfb not installed (needed for the reference window)"
+else
+  run_job release-gate ./tools/release-gate.sh "$RELEASE_BIN" "ci-$(grep -oP '(?<=\.version = ")[^"]+' build.zig.zon)"
+fi
+
 # Jobs that cannot run outside the lightpanda org (gated in the workflows):
 skip_job perf-fmt "private lightpanda-org container image"
 skip_job wba-test "lightpanda-org secrets (WBA key/domain)"

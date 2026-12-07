@@ -1,8 +1,26 @@
 #!/usr/bin/env bash
-# STEALTHPANDA pre-push: runs tools/stealth-check.sh (the stealth
-# regression check) against the built binary before anything leaves
-# this clone. Requires a fresh `make build`.
+# STEALTHPANDA pre-push: run the release gate before anything leaves this
+# clone. Requires a fresh `make build`.
+#
+# This used to run tools/stealth-check.sh, which depends on the private
+# instruments/ directory (sp_vectors.py, sp_oracle.py, sp_tls.py,
+# sp_detectors.py and a Chrome-for-Testing build). That directory is not in
+# the repository, so from a clean checkout the hook could not run at all --
+# and a gate that cannot run is not a gate. tools/release-gate.sh reconstructs
+# the same measurements from BladeBro v4.9.1 (used unmodified) plus the fork's
+# own local instruments, so a push is verified anywhere.
 set -e
 cd "$(git rev-parse --show-toplevel)"
-echo "pre-push: running the stealth regression gate (tools/stealth-check.sh)..."
-exec tools/stealth-check.sh "prepush-$(date +%Y%m%d-%H%M%S)"
+
+BIN=zig-out/bin/stealthpanda
+if [ ! -x "$BIN" ]; then
+  echo "pre-push: no $BIN -- run 'make build' first"
+  exit 1
+fi
+if [ -n "$(find src build.zig -newer "$BIN" -type f 2>/dev/null | head -1)" ]; then
+  echo "pre-push: $BIN is stale (sources changed after the build) -- run 'make build'"
+  exit 1
+fi
+
+echo "pre-push: running the release gate (tools/release-gate.sh)..."
+exec tools/release-gate.sh "$BIN" "prepush-$(date +%Y%m%d-%H%M%S)"

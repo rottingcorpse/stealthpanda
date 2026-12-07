@@ -1,7 +1,8 @@
 // STEALTHPANDA: src/stealth/webapi/GpuAndRTC.zig
 // navigator.gpu (WebGPU) presence + RTCPeerConnection (WebRTC fail-closed).
 //
-// Reference behavior (Chrome 157, this machine — a GPU-less host):
+// Reference behavior (Chrome, this machine — a GPU-less host; shape
+// re-checked against 158.0.8127.107):
 //   - navigator.gpu exists; gpu.requestAdapter() resolves null (no adapter)
 //   - RTCPeerConnection is a function; ICE gathering yields nothing
 //     (creepjs reads the whole WebRTC block as "blocked" on the reference
@@ -21,7 +22,7 @@ pub fn registerTypes() []const type {
     return &.{ GPU, RTCPeerConnection };
 }
 
-/// navigator.gpu — Chrome 157 exposes WebGPU on all desktop builds; on a
+/// navigator.gpu — Chrome exposes WebGPU on all desktop builds; on a
 /// host without an adapter, requestAdapter() resolves null.
 pub const GPU = struct {
     _pad: bool = false,

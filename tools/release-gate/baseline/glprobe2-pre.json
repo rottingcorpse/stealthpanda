@@ -1,0 +1,159 @@
+{
+ "gl1": {
+  "cls": "WebGLRenderingContext",
+  "version": "WebGL 1.0 (OpenGL ES 2.0 Chromium)",
+  "sl": "WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)",
+  "unmasked_before": [
+   "ANGLE (Intel, Intel(R) UHD Graphics 770 (ADL-S GT1), OpenGL 4.6 (Core Profile) Mesa 25.0.2)",
+   "Intel"
+  ],
+  "unmasked_after": [
+   "ANGLE (Intel, Intel(R) UHD Graphics 770 (ADL-S GT1), OpenGL 4.6 (Core Profile) Mesa 25.0.2)",
+   "Intel"
+  ],
+  "vendor_after": "Intel",
+  "errors": {
+   "initial": "no-getError",
+   "beforeExt": "no-getError",
+   "afterExt": "no-getError",
+   "afterBogus": "no-getError",
+   "afterBinding": "0 err no-getError"
+  },
+  "maxSamples": "0",
+  "bogus": [
+   "0",
+   "0",
+   "0"
+  ],
+  "bits": {
+   "sub": "[object Array]:[16384,16384,0,0]",
+   "red": "0",
+   "green": "0",
+   "blue": "0",
+   "alpha": "8",
+   "depth": "8",
+   "stencil": "8"
+  },
+  "viewport": "0",
+  "point": "0",
+  "line": "0",
+  "maxTex": "16384",
+  "maxCube": "16384",
+  "maxRB": "0",
+  "samples": "0",
+  "sampleBuffers": "0",
+  "state": {
+   "blend": "0",
+   "depthTest": "0",
+   "depthWritemask": "0",
+   "dither": "0",
+   "scissorTest": "0",
+   "cullFace": "0",
+   "stencilTest": "0",
+   "activeTexture": "0"
+  },
+  "consts": {
+   "sub": 3402,
+   "stencil": 3415,
+   "maxRB": "undefined",
+   "samples": "undefined"
+  },
+  "extInfo": {
+   "WEBGL_debug_renderer_info": "object false [object WEBGL_debug_renderer_info] WEBGL_debug_renderer_info",
+   "WEBGL_lose_context": "object false [object WEBGL_lose_context] WEBGL_lose_context",
+   "EXT_texture_filter_anisotropic": "undefined true [object Undefined] ",
+   "WEBGL_debug_shaders": "undefined true [object Undefined] "
+  },
+  "maxCombined": "64",
+  "maxVertexAttribs": "16",
+  "maxVertUni": "4096",
+  "maxVary": "31",
+  "maxFragUni": "1024"
+ },
+ "gl2": {
+  "cls": "WebGL2RenderingContext",
+  "version": "WebGL 1.0 (OpenGL ES 2.0 Chromium)",
+  "sl": "WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)",
+  "unmasked_before": [
+   "ANGLE (Intel, Intel(R) UHD Graphics 770 (ADL-S GT1), OpenGL 4.6 (Core Profile) Mesa 25.0.2)",
+   "Intel"
+  ],
+  "unmasked_after": [
+   "ANGLE (Intel, Intel(R) UHD Graphics 770 (ADL-S GT1), OpenGL 4.6 (Core Profile) Mesa 25.0.2)",
+   "Intel"
+  ],
+  "vendor_after": "Intel",
+  "errors": {
+   "initial": "0 then 0",
+   "beforeExt": "0 then 0",
+   "afterExt": "0 then 0",
+   "afterBogus": "0 then 0",
+   "afterBinding": "0 err 0 then 0"
+  },
+  "maxSamples": "16",
+  "bogus": [
+   "0",
+   "0",
+   "0"
+  ],
+  "bits": {
+   "sub": "0",
+   "red": "0",
+   "green": "0",
+   "blue": "0",
+   "alpha": "0",
+   "depth": "0",
+   "stencil": "0"
+  },
+  "viewport": "0",
+  "point": "0",
+  "line": "0",
+  "maxTex": "16384",
+  "maxCube": "0",
+  "maxRB": "0",
+  "samples": "0",
+  "sampleBuffers": "0",
+  "state": {
+   "blend": "0",
+   "depthTest": "0",
+   "depthWritemask": "0",
+   "dither": "0",
+   "scissorTest": "0",
+   "cullFace": "0",
+   "stencilTest": "0",
+   "activeTexture": "0"
+  },
+  "consts": {
+   "maxRB": "undefined",
+   "samples": "undefined"
+  },
+  "extInfo": {
+   "WEBGL_debug_renderer_info": "object false [object WEBGLDebugRendererInfo] WEBGLDebugRendererInfo",
+   "WEBGL_lose_context": "object true [object Null] ",
+   "EXT_texture_filter_anisotropic": "object true [object Null] ",
+   "WEBGL_debug_shaders": "object true [object Null] "
+  },
+  "maxCombined": "64",
+  "maxVertexAttribs": "0",
+  "maxVertUni": "0",
+  "maxVary": "0",
+  "maxFragUni": "0",
+  "gl2only": {
+   "maxSamples": "16",
+   "maxDrawBuffers": "0",
+   "maxColorAttachments": "16384",
+   "max3D": "0",
+   "maxArrayLayers": "0",
+   "maxTFAttribs": "0",
+   "rasterizerDiscard": "0",
+   "tfActive": "0",
+   "tfPaused": "0"
+  }
+ },
+ "globals": "WebGLDebugRendererInfo:undefined WebGLLoseContext:undefined WEBGLDebugRendererInfo:function WEBGL_debug_renderer_info:function WEBGL_lose_context:function",
+ "protoMembers": {
+  "gl1": 37,
+  "gl2": 26
+ },
+ "worker": "pending"
+}
