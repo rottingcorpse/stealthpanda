@@ -239,9 +239,15 @@ pub const Accessor = struct {
         }
 
         if (@typeInfo(@TypeOf(setter)) != .null) {
+            const setter_opts = if (opts.cache == null) opts else blk: {
+                // strip caching opts from the setter
+                var o = opts;
+                o.cache = null;
+                break :blk o;
+            };
             accessor.setter = struct {
                 fn wrap(handle: ?*const v8.FunctionCallbackInfo) callconv(.c) void {
-                    Caller.Function.call(T, handle.?, setter, opts);
+                    Caller.Function.call(T, handle.?, setter, setter_opts);
                 }
             }.wrap;
         }
@@ -1048,6 +1054,11 @@ pub const PageJsApis = flattenTypes(&.{
     @import("../webapi/css/CSSStyleDeclaration.zig"),
     @import("../webapi/css/CSSStyleRule.zig"),
     @import("../webapi/css/GenericRule.zig"),
+    @import("../webapi/css/CSSGroupingRule.zig"),
+    @import("../webapi/css/CSSConditionRule.zig"),
+    @import("../webapi/css/CSSMediaRule.zig"),
+    @import("../webapi/css/CSSSupportsRule.zig"),
+    @import("../webapi/css/MediaList.zig"),
     @import("../webapi/css/CSSStyleSheet.zig"),
     @import("../webapi/css/CSSStyleProperties.zig"),
     @import("../webapi/css/FontFace.zig"),
@@ -1329,8 +1340,12 @@ pub const PageJsApis = flattenTypes(&.{
     @import("../../stealth/webapi/WebGL.zig"),
     // STEALTHPANDA: navigator.gpu + WebRTC fail-closed presence.
     @import("../../stealth/webapi/GpuAndRTC.zig"),
-    // STEALTHPANDA: CSSOM interface classes (StyleSheet, MediaList, rule
-    // family) — Chrome-exposed globals probed by instanceof checks.
+    // STEALTHPANDA: CSSOM interface classes (StyleSheet, CSSImportRule,
+    // CSSKeyframesRule) — Chrome-exposed globals probed by instanceof
+    // checks. The grouping-rule family (CSSGroupingRule, CSSConditionRule,
+    // CSSMediaRule, CSSSupportsRule, MediaList) is upstream's real one
+    // (webapi/css/, above); it must stay registered before these and must
+    // not be stubbed again, or the stub shadows the real class.
     @import("../../stealth/webapi/CssomClasses.zig"),
     // STEALTHPANDA: full Chrome window-class parity (measured diff:
     // 119 classes — CSS rule/typed-OM, SVG filter/animation, WebGL

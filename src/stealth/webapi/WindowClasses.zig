@@ -18,7 +18,6 @@ const js = @import("../../browser/js/js.zig");
 pub fn registerTypes() []const type {
     return &.{
         CSSAnimation,
-        CSSConditionRule,
         CSSContainerRule,
         CSSCounterStyleRule,
         CSSFontFaceRule,
@@ -157,19 +156,10 @@ pub const CSSAnimation = struct {
     };
 };
 
-/// CSSConditionRule � presence-grade (Chrome window global).
-pub const CSSConditionRule = struct {
-    _pad: bool = false,
-
-    pub const JsApi = struct {
-        pub const bridge = js.Bridge(CSSConditionRule);
-
-        pub const Meta = struct {
-            pub const name = "CSSConditionRule";
-            pub var class_id: bridge.ClassId = undefined;
-        };
-    };
-};
+// STEALTHPANDA: CSSConditionRule is no longer a stub here — upstream
+// lightpanda implements it for real (webapi/css/CSSConditionRule.zig, the
+// base of its CSSMediaRule/CSSSupportsRule). A stub with the same Meta.name
+// would install later and shadow the real class.
 
 /// CSSContainerRule � presence-grade (Chrome window global).
 pub const CSSContainerRule = struct {

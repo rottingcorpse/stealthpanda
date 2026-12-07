@@ -25,8 +25,18 @@ set -u
 cd "$(dirname "$0")/.."
 export PATH="$HOME/stealthpanda/zig:$HOME/.cargo/bin:$PATH"
 
+V8_ACTION=".github/actions/install/action.yml"
 V8_VER="15.5.35.13"
 ZIGV8_VER="v0.6.2"
+# STEALTHPANDA: the versions come from the install action, the Makefile's
+# source of truth, so the archives fetched here cannot drift from the ones
+# CI and `make build` use (the literals above are the fallback for a tree
+# without the action). A drifted tag links a snapshot built against another
+# V8 build, which fails at startup.
+if [ -f "$V8_ACTION" ]; then
+  V8_VER="$(awk -F\' '/^  v8:/{f=1} f&&/default:/{print $2; exit}' "$V8_ACTION")"
+  ZIGV8_VER="$(awk -F\' '/^  zig-v8:/{f=1} f&&/default:/{print $2; exit}' "$V8_ACTION")"
+fi
 V8_DIR=".lp-cache/ci-v8"
 V8_REL="$V8_DIR/libc_v8_${V8_VER}_linux_x86_64.a"
 V8_DBG="$V8_DIR/libc_v8_${V8_VER}_linux_x86_64_debug.a"
@@ -83,8 +93,17 @@ ensure_v8() { # which: rel|dbg
   [ "$1" = dbg ] && file="$V8_DBG" && suffix="_debug"
   if [ ! -f "$file" ]; then
     mkdir -p "$V8_DIR"
+    # The release archive is the one `make download-v8` caches under the
+    # same tag; reuse it instead of fetching the bytes again.
+    local cached=".lp-cache/prebuilt-v8/${ZIGV8_VER}/$(basename "$file")"
+    if [ -f "$cached" ]; then
+      cp "$cached" "$file"
+      return 0
+    fi
     echo "  downloading $(basename "$file") (one-time)..."
-    wget -q -O "$file" "https://github.com/lightpanda-io/zig-v8-fork/releases/download/${ZIGV8_VER}/libc_v8_${V8_VER}_linux_x86_64${suffix}.a" \
+    local url="https://github.com/lightpanda-io/zig-v8-fork/releases/download/${ZIGV8_VER}/libc_v8_${V8_VER}_linux_x86_64${suffix}.a"
+    # wget or curl, whichever the machine has
+    if command -v wget >/dev/null 2>&1; then wget -q -O "$file" "$url"; else curl -fsSL -o "$file" "$url"; fi \
       || { rm -f "$file"; return 1; }
   fi
 }
@@ -109,7 +128,11 @@ CHROME=""
 for c in google-chrome-stable google-chrome chromium chromium-browser; do
   command -v "$c" >/dev/null 2>&1 && CHROME="$c" && break
 done
-if [ -n "$CHROME" ] && ensure_v8 rel; then
+if [ -z "$CHROME" ]; then
+  skip_job html-tests-chrome "no chrome/chromium binary on PATH (CI installs google-chrome-stable)"
+elif ! ensure_v8 rel; then
+  skip_job html-tests-chrome "could not fetch the release V8 prebuilt"
+else
   DEMO_DIR=".lp-cache/demo"
   if [ ! -d "$DEMO_DIR" ]; then
     echo "  cloning lightpanda-io/demo (one-time)..."
@@ -119,7 +142,7 @@ if [ -n "$CHROME" ] && ensure_v8 rel; then
     ( cd "$DEMO_DIR" && [ -d node_modules ] || npm install --silent >/dev/null 2>&1 )
     run_job html-tests-chrome bash -c "
       set -e
-      zig build -Dprebuilt_v8_path='$V8_REL' test-server > test-server.log 2>&1 &
+      zig build -Dprebuilt_v8_path='$V8_REL' test-server > /tmp/ci-local-test-server.log 2>&1 &
       srv=\$!
       timeout 600 bash -c 'until curl -sf -o /dev/null http://127.0.0.1:9582/reset; do sleep 1; done'
       trap 'kill \$srv 2>/dev/null || true' EXIT
@@ -128,8 +151,6 @@ if [ -n "$CHROME" ] && ensure_v8 rel; then
   else
     skip_job html-tests-chrome "could not clone lightpanda-io/demo"
   fi
-else
-  skip_job html-tests-chrome "no chrome/chromium binary on PATH (CI installs google-chrome-stable)"
 fi
 
 # ---- completion-test.yml ------------------------------------------------------

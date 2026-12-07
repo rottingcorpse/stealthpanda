@@ -396,7 +396,12 @@ fn createSnapshotContext(
         // SVGGenericElement are instant tells for anyone enumerating
         // window. Templates stay registered — only the global properties
         // go away.
-        inline for (.{ "CSSStyleProperties", "SVGGenericElement" }) |hide_name| {
+        // The WebGL extension interfaces too (upstream registers
+        // WEBGL_debug_renderer_info / WEBGL_lose_context as globals, and
+        // the stealth WebGL2 adds WEBGLDebugRendererInfo): Chrome exposes
+        // none of them on window or a worker global — they only exist as
+        // getExtension results.
+        inline for (.{ "CSSStyleProperties", "SVGGenericElement", "WebGLDebugRendererInfo", "WebGLLoseContext", "WEBGLDebugRendererInfo" }) |hide_name| {
             const hide_key = v8.v8__String__NewFromUtf8(isolate, hide_name, v8.kNormal, @intCast(hide_name.len));
             var hide_deleted: v8.MaybeBool = undefined;
             v8.v8__Object__Delete(global_obj, context, hide_key, &hide_deleted);

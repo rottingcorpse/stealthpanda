@@ -28,7 +28,7 @@ browser claims to be and what it answers:
   WebGL, audio, CSSOM, workers, iframes
 - **measured parity with real Chrome**: the oracle reports zero
   divergent probes; the audit suite scores 107/107 on BladeBro v4.9.1
-  (re-run 2026-12-06, post-merge + rebrand) where real Chrome on the
+  (re-run 2026-12-07, after the 1.2.0 upstream merge) where real Chrome on the
   same host scores 92/100; the window exposes exactly Chrome's
   259 `SVG*`/`HTML*`/`CSS*`/`WebGL*` classes with none missing and
   none extra
@@ -200,11 +200,14 @@ navigator.mediaDevices (getUserMedia/getDisplayMedia/getSupportedConstraints/
 enumerateDevices with Chromium rejection semantics), navigator.connection,
 navigator.getBattery, navigator.gpu, RTCPeerConnection (fail-closed),
 window.chrome (with own enumerable properties), the Chromium PDF plugin
-inventory, a fingerprint-grade WebGL1/WebGL2 surface, the full CSSOM
-interface family (StyleSheet, MediaList, the rule classes), and every
+inventory, a fingerprint-grade WebGL1/WebGL2 surface, the CSSOM interface
+classes upstream lacks (StyleSheet, CSSImportRule, CSSKeyframesRule — the
+grouping-rule family MediaList/CSSGroupingRule/CSSConditionRule/
+CSSMediaRule/CSSSupportsRule is upstream's own since 1.2.0), and every
 SVG/HTML/CSS/WebGL window class Chrome exposes — the measured window
 shape is 259/259 classes, 0 missing, 0 extra, with lightpanda-only
-globals hidden.
+globals hidden (CSSStyleProperties, SVGGenericElement, and the WebGL
+extension interfaces, which Chrome never puts on `window`).
 
 ### WebIDL argument-error parity (src/browser/js/Caller.zig)
 Chrome's exact TypeError messages for wrong-arity calls and wrong
@@ -262,6 +265,19 @@ with one internally coherent profile (a real-GPU-shaped ANGLE/Intel
 UHD 770 identity) that satisfies cross-field consistency checks, plus
 all GL object classes (WebGLBuffer, WebGLProgram, …) as instanceof
 targets — in window, worker (OffscreenCanvas), and iframe realms.
+
+`getParameter` keeps Chrome's native shape, which is what BladeBro
+v4.9.1's differential oracle pins: a pname the context generation does
+not answer is `null`, never 0 (the answered sets were measured on stock
+Chrome 158 by scanning the GL enum ranges — 82 for WebGL1, 132 for
+WebGL2 — rather than typed from memory); `UNMASKED_VENDOR_WEBGL` /
+`UNMASKED_RENDERER_WEBGL` stay `null` until `WEBGL_debug_renderer_info`
+is enabled on that context; each extension is one object per context;
+and a WebGL2 context names the ES 3.0 backend in `VERSION` and
+`SHADING_LANGUAGE_VERSION`. Both prototypes carry every GL enum constant
+Chrome 158 has (298 and 559, in its order and with its values — read off
+the reference implementation, data not code), and a fresh context answers
+its GL state as Chrome does.
 
 ### WebAudio: bit-exact with Chrome
 The DynamicsCompressor applies FMA-contraction parity with Clang's

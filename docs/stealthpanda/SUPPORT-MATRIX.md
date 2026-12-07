@@ -10,15 +10,29 @@ the StealthPanda rebrand (1.0.0 -> 1.1.0): BladeBro v4.9.1 audit suite
 (107 checks) and the full internal test suite re-run; the other
 instruments keep their 2026-11-10 stamps (not re-run post-merge).
 
+Re-verified 2026-12-07 after merging upstream a7e2699e5 (1.2.0), each
+instrument run against the 1.1.3 binary and against the stock Chrome
+158.0.8127.107 of the same machine: BladeBro v4.9.1's audit suite, boot
+self-check and consistency stamp; its v4.9.1 differential-oracle battery
+(102 probes); a window-shape diff; a WebGL surface probe (prototype
+constants and fresh-context `getParameter` answers, every one read by
+name); bot.sannysoft.com; a TLS ClientHello capture against a local TLS
+1.3 echo; and the internal test suite (2630 checks). Not re-run: Stealth
+Bench, the subresource-header and HTTP/2 captures, the performance
+benchmark.
+
 ## Instruments
 
 | Instrument | Origin | What it measures | Result |
 |---|---|---|---|
-| Audit suite (`tests/vectors.html`) | BladeBro, run unmodified | webdriver/workers/WebGL/UA/geometry/console-trap/native-toString checks | **107/107** on BladeBro v4.9.1, re-run 2026-12-06 after the upstream merge + rebrand (StealthPanda 1.1.0). Earlier: 103/103 on the 111-check suite of its day (real Chrome on the same host: 92/100 — 8 checks pin a different GPU profile) |
-| 99-probe differential oracle | BladeBro design | probe-by-probe diff vs. real Chrome on the same machine | **80 identical / 19 expected / 0 divergent** |
+| Audit suite (`tests/vectors.html`) | BladeBro, run unmodified | webdriver/workers/WebGL/UA/geometry/console-trap/native-toString checks | **107/107** on BladeBro v4.9.1, re-run 2026-12-06 after the upstream merge + rebrand (StealthPanda 1.1.0) and 2026-12-07 after the 1.2.0 merge, every PASS row unchanged. Earlier: 103/103 on the 111-check suite of its day (real Chrome on the same host: 92/100 — 8 checks pin a different GPU profile) |
+| 99-probe differential oracle | BladeBro design | probe-by-probe diff vs. real Chrome on the same machine | **80 identical / 19 expected / 0 divergent** (2026-11-10). The v4.9.1 battery has 102 probes — `winSyms`, `gl1UnenabledRenderer` and `gl1MaxSamples` joined on 2026-11-17; 1.1.3 failed the two WebGL1 ones. 2026-12-07 re-run, against that machine's stock Chrome 158 under BladeBro's default stock window: **77 identical / 17 expected / 8 divergent**, the 8 all being the stock baseline's identity and geometry (Chrome 158 against the claimed 157, a 1600×900 window against the pinned 1920×1080 frame, that host's RAM for `deviceMemory`) |
 | Stealth Bench V1 | BladeBro, run unmodified | 80 production sites, 11 anti-bot vendors, visit-plus-browse | **72/80 (90%)**; BladeBro's published score: 68/80 |
 | bot.sannysoft.com | public detector | UA/WebDriver/plugins/WebGL battery | **57/57 all pass** |
-| Window-shape diff | this fork | every `SVG*`/`HTML*`/`CSS*`/`WebGL*` window class vs. Chrome | **259/259, 0 missing / 0 extra** |
+| Window-shape diff | this fork | every `SVG*`/`HTML*`/`CSS*`/`WebGL*` window class vs. Chrome | **259/259, 0 missing / 0 extra** (2026-11-10). 2026-12-07, own-property filter, against Chrome 158: 258 of its 260, 0 extra — `HTMLFencedFrameElement` and `HTMLInstallElement` are absent; unchanged by the 1.2.0 merge |
+| WebGL surface | this fork, Chrome side-by-side (2026-12-07) | prototype constants (name, value, order, attributes); fresh-context `getParameter` for every constant; null returns | **constants 298/298 (WebGL1) and 559/559 (WebGL2) identical to Chrome 158** (names, values, order, attributes); every fresh-context answer identical except GPU-dependent limits and the canvas-dependent `VIEWPORT` / `SCISSOR_BOX`; the two v4.9.1 oracle probes answered as Chrome |
+| bot.sannysoft.com (2026-12-07) | public detector | row diff of the result table, 1.1.3 against 1.2.0 | **57 rows, identical** |
+| TLS ClientHello (2026-12-07) | local TLS 1.3 echo, 1.1.3 against 1.2.0 | ciphers, extensions, groups, key shares, signature algorithms, ALPN | **identical**; ciphers, groups, versions and ALPN equal to Chrome 158's |
 | Subresource header capture | this fork | per-destination request headers (main/iframe/script/css/img/fetch/xhr) | **all destinations Chrome-exact** |
 | Audio decomposition | this fork | oscillator/compressor offline-render sums vs. Chrome | **bit-exact** (oscSum/oscMin/oscMax/compSum identical) |
 | Performance benchmark | this fork | startup/nav/JS/DOM/RSS vs. pristine upstream | **cost-neutral** (+0.3%/−0.2%/−6.5%/−1.8%/+0.1%) |
@@ -32,6 +46,7 @@ instruments keep their 2026-11-10 stamps (not re-run post-merge).
 | Permission query microtask ordering | oracle | ✅ deferred, spec-order |
 | Window geometry | audit | ✅ framed-window model |
 | Window class inventory (CSSOM/SVG/HTML/WebGL) | window-shape diff | ✅ 259/259 |
+| WebGL `getParameter` native shape (null returns, extension gating, one extension object per context, GL state defaults, prototype constants) | v4.9.1 oracle battery, unit tests, Chrome side-by-side | ✅ since 1.2.0 |
 | Canvas 2D fingerprint | audit (canvas-stable, per-drawing-unique) | ✅ stable and unique; ⚠️ content differs from Chrome's Skia raster (no rendering engine) |
 | WebGL1/WebGL2 profile | audit, sannysoft, worker/iframe propagation | ✅ coherent Intel UHD 770 in window+worker+iframe |
 | WebAudio fingerprint | audio decomposition | ✅ bit-exact |
@@ -54,6 +69,10 @@ instruments keep their 2026-11-10 stamps (not re-run post-merge).
 | Akamai edge denials (kohls, ray-ban, macys) | bench + Chrome control | identical verdicts for real Chrome on the same exits |
 | localStorage/IndexedDB/HSTS persistence | code inspection | serve mode is stateless; cookies round-trip only |
 | GeeTest smythstoys on residential IP | bench run-8 | passes on direct IP (run-7); proxy-latency timeout |
+| WebGL method surface | Chrome side-by-side (2026-12-07) | the prototypes have 304 / 566 own members — Chrome's 298 / 559 constants and 5 / 6 methods — against Chrome's 444 / 793: no drawing calls, no `canvas` / `drawingBufferWidth` / `drawingBufferHeight`, WebGL1 has no `getError`, no lost-context semantics |
+| WebGL extension objects | Chrome side-by-side (2026-12-07) | WebGL1 resolves only the extension names upstream's enum lists — the others answer `undefined` although `getSupportedExtensions()` lists them; WebGL2 resolves only `WEBGL_debug_renderer_info`; the objects carry no members beyond the two typed ones |
+| WebGL GPU- and canvas-dependent answers | profile | `MAX_TEXTURE_SIZE` and the other limits are the pinned Intel UHD 770 values; `VIEWPORT`, `SCISSOR_BOX` and the uniform-block limits answer 0 (the context does not know its canvas) |
+| CSSOM beyond the grouping rules | CSSOM probe (2026-12-07) | `@import` / `@keyframes` rules surface as a generic `CSSRule`; `CSSStyleSheet` does not inherit the `StyleSheet` global's prototype; `MediaList` has no `appendMedium` / `deleteMedium` (upstream) |
 
 ## Bench conditions of record
 

@@ -105,6 +105,13 @@ endif
 ## paying for a full release compile + snapshot run (~15-20 min here).
 ## Bump the "fast-v1" tag if this recipe's flag set changes. Safety net:
 ## the full test suite and the vectors run exercise the built-in surface.
+##
+## A failed snapshot build must fail the target: `exit` has to leave this
+## recipe's shell, not a `( ... )` subshell, and src/snapshot.bin is removed
+## first so nothing stale can be cached under the new hash. Both bit once: a
+## compile error was reported as "Build OK (snapshot cached)" and later
+## builds reused that stale blob, so the runtime code was new while the
+## snapshot-baked class names and prototype constants were not.
 build-v8-snapshot:
 	@hash=$$( { find src/browser -name '*.zig' -not -path 'src/browser/tests/*' -print0 | sort -z | xargs -0 cat; \
 		cat .lp-cache/prebuilt-v8/*/*.a 2>/dev/null; \
@@ -115,7 +122,8 @@ build-v8-snapshot:
 		cp .lp-cache/snapshots/$$hash.bin src/snapshot.bin; \
 	else \
 		printf "\033[36mBuilding v8 snapshot (release safe)...\033[0m\n"; \
-		$(ZIG) build $(ZIGFLAGS) -Doptimize=fast snapshot_creator -- src/snapshot.bin || (printf "\033[31mBuild ERROR\033[0m\n"; exit 1); \
+		rm -f src/snapshot.bin; \
+		$(ZIG) build $(ZIGFLAGS) -Doptimize=fast snapshot_creator -- src/snapshot.bin || { printf "\033[31mBuild ERROR\033[0m\n"; exit 1; }; \
 		cp src/snapshot.bin .lp-cache/snapshots/$$hash.bin; \
 		printf "\033[32mBuild OK (snapshot cached as $$hash)\033[0m\n"; \
 	fi
