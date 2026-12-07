@@ -55,6 +55,11 @@ MUST_MATCH_STOCK = {'ua', 'uadFull', 'dm'}
 INTENDED_CHANGES = MUST_MATCH_STOCK | {
     'innerW', 'innerH', 'outerW', 'outerH', 'docClientH', 'visualH',
     'availW', 'availH', 'dpr', 'screenW', 'screenH',
+    # 1.3.1 made canvas honour fillStyle and resolve functional colour
+    # notations; the battery's `canvas` hash therefore moves. Allowed only
+    # because the release exists to fix it — and the oracle classifies
+    # `canvas` as EXPECTED, so it is not a divergence either way.
+    'canvas',
 }
 
 def load(p):

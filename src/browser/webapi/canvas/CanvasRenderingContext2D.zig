@@ -232,37 +232,31 @@ fn rasterFillRect(self: *CanvasRenderingContext2D, x: f64, y: f64, w: f64, h: f6
 }
 
 fn rasterFillText(self: *CanvasRenderingContext2D, text: []const u8, x: f64, y: f64) void {
-    if (self._raster == null) return;
+    const r = if (self._raster) |*r| r else return;
     const fh = canvas_raster.fontHash("16px Arial"); // default font hash
-    const rgba = self.currentFillColor();
-    const r = &self._raster.?;
-    var cx: i32 = @intFromFloat(x);
-    for (text) |ch| {
-        if (ch == ' ') {
-            cx += 6;
-            continue;
-        }
-        const seed = (@as(u32, ch) *% fh) ^ 0xDEADBEEF;
-        var gy: i32 = 0;
-        while (gy < 7) : (gy += 1) {
-            var gx: i32 = 0;
-            while (gx < 5) : (gx += 1) {
-                const bit = (seed >> @intCast(@mod(gy * 5 + gx, 31))) & 1;
-                if (bit == 1) {
-                    const px = cx + gx;
-                    const py = @as(i32, @intFromFloat(y)) + gy;
-                    if (px >= 0 and py >= 0) {
-                        r.setPixel(@intCast(px), @intCast(py), rgba);
-                    }
-                }
-            }
-        }
-        cx += 6;
-    }
+    // One implementation of the glyph mask, in the raster module; this used
+    // to be duplicated here, so a fix in either place could miss the other.
+    r.fillTextColored(text, @intFromFloat(x), @intFromFloat(y), fh, self.currentFillColor());
 }
 
-fn currentFillColor(_: *const CanvasRenderingContext2D) [4]u8 {
-    return .{ 0, 0, 0, 255 };
+/// The current fill colour as RGBA bytes. Gradients and patterns are not
+/// rasterised, so they fall back to opaque black — but a plain colour must
+/// be honoured, or every canvas draw produces the same pixels no matter what
+/// the page asked for (a one-line detector catch: fill the same rect in red
+/// and then blue, compare the PNGs).
+fn currentFillColor(self: *const CanvasRenderingContext2D) [4]u8 {
+    return switch (self._state.fill_style) {
+        .color => |c| .{ c.r, c.g, c.b, c.a },
+        .gradient, .pattern => .{ 0, 0, 0, 255 },
+    };
+}
+
+/// The current stroke colour, for the same reason.
+fn currentStrokeColor(self: *const CanvasRenderingContext2D) [4]u8 {
+    return switch (self._state.stroke_style) {
+        .color => |c| .{ c.r, c.g, c.b, c.a },
+        .gradient, .pattern => .{ 0, 0, 0, 255 },
+    };
 }
 
 pub const JsApi = struct {

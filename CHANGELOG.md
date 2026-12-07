@@ -11,6 +11,45 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 - **minor** (1.x.0) — new features or widened browser-API surface
 - **major** (x.0.0) — breaking changes
 
+## 1.3.1 — 2026-12-08
+
+- Canvas 2D honours `fillStyle`/`strokeStyle`. `rasterFillText` wrote only
+  the alpha channel, so every glyph was black; `currentFillColor()` returned
+  a hardcoded black anyway. Filling the same rect in red and then blue
+  produced byte-identical PNGs — a one-line detector catch.
+- The root cause was deeper than the constant: `RGBA.parse` understood only
+  hex and named colours, so `rgb()`, `rgba()`, `hsl()` and `hwb()` all fell
+  through to black. Canvas now resolves colours through the CSS colour
+  parser (`parseCss`), so a page gets the colour it asked for.
+- Collapsed the duplicated glyph loop: the context and the raster each had
+  their own copy, so a fix in one could miss the other.
+- `document.fonts.size` reports the four TrueType faces compiled into the
+  binary (DejaVu Sans/Sans Mono, roman+bold) instead of 0. A browser that
+  claims to have no fonts at all is a headless tell. The stood-down test
+  surface still reports only page-registered faces, which is what upstream's
+  `document_fonts_size` test asserts.
+- Investigated the two protected sites that deny 1.3.0 (Zillow via
+  PerimeterX, DoorDash via Cloudflare) and measured the network-level cause
+  rather than guessing. Against Chrome 158.0.8127.107 on the same host and
+  IP, **real Chrome is never challenged at all** (three runs, zero challenge
+  requests), while the fork is. The remaining measured deltas are:
+  - HTTP/2 SETTINGS: stock sends curl's defaults
+    (`MAX_CONCURRENT_STREAMS=100, INITIAL_WINDOW_SIZE=65536, ENABLE_PUSH=0`);
+    the optional curl patch makes it byte-identical to Chrome
+    (`HEADER_TABLE_SIZE=65536, ENABLE_PUSH=0, INITIAL_WINDOW_SIZE=6291456,
+    MAX_HEADER_LIST_SIZE=262144`). Verified in `patches/`.
+  - TLS ClientHello: 13 of Chrome's 16 extensions with the ECH GREASE patch
+    applied (12 without); `001b` compress_certificate, `44cd`
+    delegated_credentials and `ca34` remain absent.
+  - Neither closing the HTTP/2 gap nor enabling ECH GREASE opens the sites:
+    Zillow's challenge then fails at `client.px-cloud.net` with
+    `SslConnectError`, and DoorDash's needs
+    `brunhild.challenges.cloudflare.com`, which is IPv6-only while this host
+    has no global IPv6 address (measured: `curl -6` fails, `-4` returns 200).
+  - This is recorded, not fixed. The patch sets remain optional and opt-in,
+    and 1.3.1 ships the stock build.
+- The gate ran again on 1.3.1 and passes.
+
 ## 1.3.0 — 2026-12-07
 
 - Claimed identity moved from Chrome `157.0.8103.38` to `158.0.8127.107`,

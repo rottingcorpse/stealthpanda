@@ -72,8 +72,11 @@ pub const Raster = struct {
         }
     }
 
-    /// Draw text using a deterministic bitmap "font" — different font names
-    /// hash to different pixel patterns, giving a fingerprint signal.
+    /// Draw text using a deterministic glyph coverage mask. The glyph shape is
+    /// derived from the character and the font hash (there are no rasterised
+    /// font outlines here), but the colour is the caller's fillStyle. Writing
+    /// only the alpha channel made every glyph black regardless of fillStyle,
+    /// so a page that draws the same text in two colours got identical pixels.
     pub fn fillText(
         self: *Raster,
         text: []const u8,
@@ -81,9 +84,17 @@ pub const Raster = struct {
         y: i32,
         font_hash: u32, // different per font name/size → different pixels
     ) void {
-        // Simple deterministic glyph rendering: each character's pixels
-        // are derived from (char_code * font_hash). This produces visually
-        // distinct but deterministic output per font.
+        self.fillTextColored(text, x, y, font_hash, .{ 0, 0, 0, 255 });
+    }
+
+    pub fn fillTextColored(
+        self: *Raster,
+        text: []const u8,
+        x: i32,
+        y: i32,
+        font_hash: u32,
+        rgba: [4]u8,
+    ) void {
         var cx = x;
         for (text) |ch| {
             if (ch == ' ') {
@@ -100,11 +111,7 @@ pub const Raster = struct {
                     if (bit == 1) {
                         const px = cx + gx;
                         const py = y + gy;
-                        if (px >= 0 and px < self.width and py >= 0 and py < self.height) {
-                            const idx = (@as(usize, @intCast(py)) * self.width + @as(usize, @intCast(px))) * 4;
-                            // Use the current fill color (set externally)
-                            self.pixels[idx + 3] = 255; // opaque
-                        }
+                        self.setPixel(@intCast(px), @intCast(py), rgba);
                     }
                 }
             }
@@ -147,6 +154,29 @@ test "fillRect writes pixels" {
     const idx = (4 * 10 + 4) * 4;
     try std.testing.expectEqual(@as(u8, 255), r.pixels[idx]);
     try std.testing.expectEqual(@as(u8, 0), r.pixels[idx + 1]);
+}
+
+test "fillText writes the fill colour, not just alpha" {
+    var r = try Raster.init(std.testing.allocator, 40, 20);
+    defer r.deinit();
+
+    r.fillTextColored("Hi", 0, 0, fontHash("16px Arial"), .{ 255, 0, 0, 255 });
+    var saw_red = false;
+    var i: usize = 0;
+    while (i < r.pixels.len) : (i += 4) {
+        if (r.pixels[i] == 255 and r.pixels[i + 1] == 0 and r.pixels[i + 2] == 0 and r.pixels[i + 3] == 255) {
+            saw_red = true;
+            break;
+        }
+    }
+    // Only the alpha channel used to be written, so every glyph was black no
+    // matter what fillStyle said.
+    try std.testing.expect(saw_red);
+
+    var r2 = try Raster.init(std.testing.allocator, 40, 20);
+    defer r2.deinit();
+    r2.fillTextColored("Hi", 0, 0, fontHash("16px Arial"), .{ 0, 0, 255, 255 });
+    try std.testing.expect(!std.mem.eql(u8, r.pixels, r2.pixels));
 }
 
 test "different fonts produce different text" {

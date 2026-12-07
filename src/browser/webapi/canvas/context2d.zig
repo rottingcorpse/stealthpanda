@@ -131,7 +131,10 @@ pub const State = struct {
                 // straight through `style` writes the tag before the payload,
                 // so an early return from inside it leaves a `.color` with
                 // no colour.
-                const parsed = color.RGBA.parse(c) catch return;
+                // Full CSS parse, not just hex/named: `rgb()`, `rgba()`,
+                // `hsl()` and the color spaces must resolve, or a page that
+                // sets rgb(255,0,0) silently keeps black.
+                const parsed = color.RGBA.parseCss(c) catch return;
                 style.* = .{ .color = parsed };
             },
         }

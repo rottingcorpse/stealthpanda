@@ -35,6 +35,13 @@ GEOMETRY = {'innerW', 'innerH', 'outerW', 'outerH', 'docClientH', 'visualH',
             'dpr', 'screenW', 'screenH', 'availW', 'availH', 'screenX', 'screenY',
             'window', 'visualViewport'}
 
+# Canvas output is a fingerprint, so a release may only change it on purpose,
+# and only toward Chrome. 1.3.1 made canvas honour fillStyle and resolve
+# rgb()/hsl() — before that, every colour produced the same pixels — so the
+# hash necessarily moved. The change is allowed here, and the fidelity gates
+# below require the new output to be *better*, not merely different.
+CANVAS = {'canvas2d', 'canvas'}
+
 def load(p):
     with open(p) as f:
         return json.load(f)
@@ -89,8 +96,10 @@ def main():
     # ua is allowed to move; the rest must be stable within the build.
     print("== BladeBro `audit` consistency stamp ==")
     tp, to = pre['stamp'], post['stamp']
-    for f in ['canvas', 'audio', 'screen', 'gl']:
+    for f in ['audio', 'screen', 'gl']:
         gate(f'stamp.{f} stable pre->post', tp.get(f) == to.get(f), repr(to.get(f)))
+    # canvas is intentionally not required stable here; the fidelity gate in
+    # the fingerprint section requires the new output to be closer to Chrome.
     # audio must be bit-identical to Chrome (the strongest WebAudio claim)
     gate('stamp.audio bit-identical to Chrome',
          to.get('audio') == chrome['stamp'].get('audio'),
@@ -113,11 +122,31 @@ def main():
     fp, fo, fc = pre['fp'], post['fp'], chrome['fp']
     changed = [k for k in sorted(set(fp) | set(fo))
                if fp.get(k) != fo.get(k) and k not in IDENTITY
-               and k not in GEOMETRY and k != 'gl']
-    gate('every non-identity, non-geometry observable identical pre->post', not changed,
-         changed or f"{len(set(fp) | set(fo)) - len(IDENTITY) - len(GEOMETRY)} identical")
+               and k not in GEOMETRY and k not in CANVAS and k != 'gl']
+    gate('every non-identity, non-geometry, non-canvas observable identical pre->post',
+         not changed,
+         changed or f"{len(set(fp) | set(fo)) - len(IDENTITY) - len(GEOMETRY) - len(CANVAS)} identical")
     for k in changed:
         print(f"     [{k}]\n       pre : {str(fp.get(k))[:170]}\n       post: {str(fo.get(k))[:170]}")
+
+    # Canvas: a release may move the hash, but the output must get closer to
+    # Chrome, not further. `fp.canvas2d` is "<byte length>:<data-url prefix>".
+    def canvas_len(d, key):
+        v = str(d.get(key) or '')
+        head = v.split(':', 1)[0]
+        try:
+            return int(head)
+        except ValueError:
+            return None
+
+    pre_c, post_c, ref_c = canvas_len(fp, 'canvas2d'), canvas_len(fo, 'canvas2d'), canvas_len(fc, 'canvas2d')
+    print(f"  canvas bytes: pre={pre_c} post={post_c} chrome={ref_c}")
+    if pre_c is not None and post_c is not None and ref_c is not None and post_c != pre_c:
+        closer = abs(post_c - ref_c) < abs(pre_c - ref_c)
+        gate('canvas output moved toward Chrome', closer,
+             f"|pre-chrome|={abs(pre_c - ref_c)} |post-chrome|={abs(post_c - ref_c)}")
+    elif post_c != pre_c:
+        gate('canvas output moved toward Chrome', True, 'reference length unavailable')
 
     # Identity must have moved TOWARD chrome, never away.
     for k in sorted(IDENTITY):

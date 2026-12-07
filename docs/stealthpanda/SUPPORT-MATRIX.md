@@ -55,9 +55,10 @@ benchmark.
 | WebAudio fingerprint | audio decomposition | ✅ bit-exact |
 | Workers (blob:/data:) | audit (worker alive/UA/tostring) | ✅ execute and answer |
 | Subresource loading (css/img/iframe/worker) | header capture + behavioral | ✅ Chrome-shaped loads and headers |
-| TLS ClientHello (ciphers, curves, GREASE, permutation, sigalgs, SCT/OCSP) | TLS echo instrument | ✅ Chrome-exact (stock build) |
-| TLS ECH GREASE | TLS echo | ✅ with patches/ (boringssl); ❌ absent in stock build |
-| HTTP/2 SETTINGS + WINDOW_UPDATE | H2 echo | ✅ with patches/ (curl); ❌ curl defaults in stock build |
+| TLS ClientHello (ciphers, curves, GREASE, permutation, sigalgs, SCT/OCSP) | TLS echo instrument | ✅ Chrome-exact for ciphers, groups, sigalgs, ALPN (stock build). ⚠️ 12 of Chrome's 16 extensions (13 with the ECH patch); `001b`, `44cd`, `ca34` absent |
+| TLS ECH GREASE | TLS echo | ✅ with patches/ (boringssl); ❌ absent in stock build. ⚠️ enabling it breaks the handshake to `client.px-cloud.net` (`SslConnectError`), measured 2026-12-08 |
+| HTTP/2 SETTINGS + WINDOW_UPDATE | H2 echo | ✅ with patches/ (curl) — byte-identical to Chrome 158; ❌ stock build sends curl defaults (`MAX_CONCURRENT_STREAMS=100`, `INITIAL_WINDOW_SIZE=65536`) |
+| Protected-site admission (PerimeterX, Cloudflare) | real-site probes, 2026-12-08 | ❌ denied where real Chrome on the same host/IP is admitted unchallenged. Documented, not fixed: see "Known gaps" and CHANGELOG 1.3.1 |
 | Trusted input behavior (bezier, overshoot, tremor) | bench driver wiring | ✅ implemented and wired; timing naturalness not independently audited |
 | Residue (no JS patches, no phone-home) | audit (stealth:0%), http-debug log | ✅ native bindings only; telemetry disabled |
 | Seasoning (returning visitor) | cookie round-trip instrument | ✅ --cookie-jar persists across restarts |
@@ -71,6 +72,7 @@ benchmark.
 | reese84 (Imperva) sites | bench + Chrome control | verdicts tie with real Chrome on every proxy tier tested — IP/device reputation |
 | Akamai edge denials (kohls, ray-ban, macys) | bench + Chrome control | identical verdicts for real Chrome on the same exits |
 | localStorage/IndexedDB/HSTS persistence | code inspection | serve mode is stateless; cookies round-trip only |
+| Edge bot admission (PerimeterX, Cloudflare) | real-site probes 2026-12-08 | Same host and IP: real Chrome 158 is admitted **unchallenged** (3/3 runs, zero challenge requests) while StealthPanda gets the challenge. Measured causes: stock HTTP/2 SETTINGS are curl's defaults, not Chrome's; 3 ClientHello extensions absent; and the challenge path needs `brunhild.challenges.cloudflare.com`, which is IPv6-only on a host with no global IPv6. Applying the optional patches closes the HTTP/2 gap but not the admission, and ECH GREASE breaks TLS to `client.px-cloud.net`. Open work, not a claimed capability |
 | GeeTest smythstoys on residential IP | bench run-8 | passes on direct IP (run-7); proxy-latency timeout |
 | WebGL method surface | Chrome side-by-side (2026-12-07) | the prototypes have 304 / 566 own members — Chrome's 298 / 559 constants and 5 / 6 methods — against Chrome's 444 / 793: no drawing calls, no `canvas` / `drawingBufferWidth` / `drawingBufferHeight`, WebGL1 has no `getError`, no lost-context semantics |
 | WebGL extension objects | Chrome side-by-side (2026-12-07) | WebGL1 resolves only the extension names upstream's enum lists — the others answer `undefined` although `getSupportedExtensions()` lists them; WebGL2 resolves only `WEBGL_debug_renderer_info`; the objects carry no members beyond the two typed ones |

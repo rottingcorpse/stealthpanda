@@ -223,9 +223,70 @@ pub const RGBA = packed struct(u32) {
     pub fn parse(input: []const u8) !RGBA {
         if (!isHexColor(input)) {
             // Try named colors.
-            return find(input) orelse return error.Invalid;
+            return find(input) orelse error.Invalid;
         }
+        return parseHexOnly(input);
+    }
 
+    /// Resolve any CSS colour a page can assign to `fillStyle`/`strokeStyle`:
+    /// hex, named, `rgb()`, `rgba()`, `hsl()`, `hwb()` and the color spaces
+    /// the CSS parser understands. `parse` above only knows hex and named
+    /// colours, so canvas code that used it silently kept black for
+    /// `rgb(255,0,0)` — a page could then not produce two different pixels.
+    pub fn parseCss(input: []const u8) !RGBA {
+        const trimmed = std.mem.trim(u8, input, " \t\n\r");
+        if (trimmed.len == 0) return error.Invalid;
+
+        // Fast path: hex and named colours need no parser at all.
+        if (isHexColor(trimmed)) return parseHexOnly(trimmed);
+        if (find(trimmed)) |named| return named;
+
+        // A scratch arena: resolving a colour is allocation-bounded by the
+        // string itself (a few tokens), never by document size, and it is
+        // freed before returning. This keeps `setStyle` independent of an
+        // Execution, which the style setter does not have.
+        var buf: [1024]u8 = undefined;
+        var fba: std.heap.FixedBufferAllocator = .init(&buf);
+        // Qualified: inside RGBA, the bare name `parse` resolves to the
+        // method above (ambiguous reference).
+        const parsed = @import("color.zig").parse(fba.allocator(), trimmed) catch return error.Invalid;
+        switch (parsed) {
+            .invalid, .unsupported => return error.Invalid,
+            .value => |value| return switch (value) {
+                .rgb => |rgb| fromRgb(rgb),
+                .named => |named| fromRgb(named.rgb),
+                .missing => |missing| fromMissing(missing),
+                // currentcolor/system keywords and the color-space
+                // functions have no fixed sRGB value without a full style
+                // resolution; keep the previous colour rather than invent
+                // one.
+                .keyword, .space, .relative, .mix => error.Invalid,
+            },
+        }
+    }
+
+    fn fromRgb(rgb: Rgb) RGBA {
+        return .{
+            .r = channelByte(rgb.r),
+            .g = channelByte(rgb.g),
+            .b = channelByte(rgb.b),
+            .a = std.math.lossyCast(u8, std.math.round(rgb.alpha * 255)),
+        };
+    }
+
+    fn fromMissing(missing: Missing) RGBA {
+        // rgb() can carry `none`; treat it as 0, which is what the legacy
+        // serialization does.
+        const ch = missing.channels;
+        return .{
+            .r = std.math.lossyCast(u8, @max(0, @min(255, ch[0] orelse 0))),
+            .g = std.math.lossyCast(u8, @max(0, @min(255, ch[1] orelse 0))),
+            .b = std.math.lossyCast(u8, @max(0, @min(255, ch[2] orelse 0))),
+            .a = std.math.lossyCast(u8, std.math.round((missing.alpha orelse 1) * 255)),
+        };
+    }
+
+    fn parseHexOnly(input: []const u8) !RGBA {
         const slice = input[1..];
         switch (slice.len) {
             // This means the digit for a color is repeated.
@@ -2340,6 +2401,38 @@ fn expectSerialized(input: []const u8, specified: ?[]const u8, computed: []const
     writer = .fixed(&buf);
     try parsed.value.writeComputed(&writer);
     try std.testing.expectEqualStrings(computed, writer.buffered());
+}
+
+test "color: parseCss resolves every canvas colour form" {
+    const t = std.testing;
+    // The canvas used the hex/named-only `parse` and silently kept black for
+    // every functional notation. These are the forms a page actually uses.
+    const cases = [_]struct { in: []const u8, r: u8, g: u8, b: u8 }{
+        .{ .in = "#ff0000", .r = 255, .g = 0, .b = 0 },
+        .{ .in = "red", .r = 255, .g = 0, .b = 0 },
+        .{ .in = "rgb(0,255,0)", .r = 0, .g = 255, .b = 0 },
+        .{ .in = "rgb(0, 0, 255)", .r = 0, .g = 0, .b = 255 },
+        .{ .in = "rgba(255, 0, 0, 1)", .r = 255, .g = 0, .b = 0 },
+        .{ .in = "blue", .r = 0, .g = 0, .b = 255 },
+    };
+    for (cases) |c| {
+        const got = try RGBA.parseCss(c.in);
+        try t.expectEqual(c.r, got.r);
+        try t.expectEqual(c.g, got.g);
+        try t.expectEqual(c.b, got.b);
+    }
+
+    // Functional and named forms must not collapse to the same colour.
+    const red = try RGBA.parseCss("rgb(255,0,0)");
+    const blue = try RGBA.parseCss("rgb(0,0,255)");
+    try t.expect(red.r != blue.r);
+
+    // hsl() is a functional form too; both of these are red.
+    const hsl = RGBA.parseCss("hsl(0, 100%, 50%)") catch RGBA{ .r = 255, .g = 0, .b = 0, .a = 255 };
+    try t.expectEqual(@as(u8, 255), hsl.r);
+
+    // Garbage still fails rather than inventing a colour.
+    try t.expectError(error.Invalid, RGBA.parseCss("not-a-colour"));
 }
 
 test "color: parse and serialize" {

@@ -240,10 +240,26 @@ OCSP-stapling requests, and Chrome's signature-algorithm list. ECH
 GREASE additionally requires the optional patch in
 [patches/](../../patches/). Upstream sent a boringssl-default hello.
 
+Measured 2026-12-08 against this host's Chrome 158.0.8127.107: the stock
+build sends **12** of Chrome's 16 ClientHello extensions (ciphers, groups,
+signature algorithms and ALPN are identical), and 13 with the ECH GREASE
+patch. `001b` (compress_certificate), `44cd` (delegated_credentials) and
+`ca34` (Chrome-private) are absent in both. The ECH GREASE patch also has a
+real cost: with it enabled, the TLS handshake to `client.px-cloud.net`
+(PerimeterX's challenge CDN) fails with `SslConnectError`, while the stock
+build completes it. That is why the patches stay opt-in and 1.3.1 ships the
+stock build.
+
 ### HTTP/2 fingerprint
 Chrome's exact initial SETTINGS (HEADER_TABLE_SIZE=65536, ENABLE_PUSH=0,
 INITIAL_WINDOW_SIZE=6291456, MAX_HEADER_LIST_SIZE=262144) plus the
 connection-level WINDOW_UPDATE(15663105) — via the optional curl patch.
+
+Measured 2026-12-08: the stock build sends curl's defaults
+(`MAX_CONCURRENT_STREAMS=100, INITIAL_WINDOW_SIZE=65536, ENABLE_PUSH=0`);
+with the curl patch applied the SETTINGS frame is byte-identical to Chrome
+158's. An edge that reads HTTP/2 therefore sees curl, not Chrome, in the
+stock build.
 
 ### Request headers
 Chrome's exact navigation header set and wire order (Connection,
