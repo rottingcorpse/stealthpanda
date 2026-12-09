@@ -139,7 +139,15 @@ for (const row of sites) {
   cdp.docStatus = null;
   let sample = { title: '', len: 0, text: '', frames: 0, url, status: null };
   try {
-    await cdp.send('Page.navigate', { url }, session);
+    try {
+      await cdp.send('Page.navigate', { url }, session);
+    } catch (navErr) {
+      // A slow subresource can keep the navigation response pending past the
+      // CDP command timeout (lightpanda answers Page.navigate at load, Chrome
+      // at commit). The document may still be loading and renderable, so fall
+      // through to sampling instead of recording a blank page.
+      if (!String(navErr).includes('timeout Page.navigate')) throw navErr;
+    }
     // Give the page time to render or serve its interstitial. 30s: a heavy
     // page can need >12s before body.innerText becomes meaningful, and
     // sampling too early scored loaded pages as empty. Keep the *best*

@@ -95,6 +95,20 @@ absolute figure is a property of the exit IP, not of the browser. The
 per-vendor and per-site tables below are the 2026-11-10 US-proxy run and are
 kept as a record of those conditions.
 
+### 2026-12-09 US proxy: 64/80 (80%)
+
+The same runner on 1.3.5, through one sticky US residential IP: **64/80**.
+Per vendor: Cloudflare 19/22, PerimeterX 13/18, Datadome 10/13, reCaptcha
+6/6, Custom Antibot 5/5, Akamai 4/6, GeeTest 3/4, hCaptcha 1/3,
+Kasada/Shape/Temu 1/1. The 16 blocks are zoro.com, science.org, nestle.com,
+wayfair.com, pacsun.com, ralphlauren.com, anthropologie.com, kohls.com,
+wsj.com, g2.com, hermes.com, boots.com, davidjones.com, smythstoys.com,
+ray-ban.com and macys.com. The runner is visit-only (no click, scroll or
+dwell) and counts a page with no rendered text as blocked, while the
+2026-11-10 72/80 used an agent-driven runner; the two are not directly
+comparable, and 64/80 is the lower bound for this IP class with the
+visit-only methodology.
+
 ### Per-vendor
 
 | Vendor | StealthPanda | BladeBro |

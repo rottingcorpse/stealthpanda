@@ -60,6 +60,12 @@ INTENDED_CHANGES = MUST_MATCH_STOCK | {
     # because the release exists to fix it — and the oracle classifies
     # `canvas` as EXPECTED, so it is not a divergence either way.
     'canvas',
+    # 1.3.5 reports the ANGLE form of UNMASKED_VENDOR_WEBGL
+    # ("Google Inc. (Intel)") instead of a bare "Intel"; the string is
+    # GPU-dependent and classified EXPECTED by the oracle, but it is a
+    # deliberate identity change, so name it here instead of leaving it
+    # unlabelled.
+    'glUnmaskedVendor',
 }
 
 def load(p):

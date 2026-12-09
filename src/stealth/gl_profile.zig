@@ -31,7 +31,10 @@ const std = @import("std");
 
 pub const vendor = "WebKit";
 pub const renderer = "WebKit WebGL";
-pub const unmasked_vendor = "Intel";
+/// Chrome's UNMASKED_VENDOR_WEBGL goes through ANGLE, which reports
+/// "Google Inc. (<GL vendor>)". A bare "Intel" is a browser that cannot
+/// exist; the local Chrome reports "Google Inc. (Mesa)".
+pub const unmasked_vendor = "Google Inc. (Intel)";
 /// Generic ADL identity (deliberately NOT the "Intel(R) Graphics (ADL GT2)"
 /// form — bladebro's vectors pin count-specific expectations on that exact
 /// string; the generic form keeps the profile self-defined).

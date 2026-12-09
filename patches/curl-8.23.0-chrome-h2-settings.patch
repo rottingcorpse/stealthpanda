@@ -1,12 +1,11 @@
-diff -ruN curl-8.23.0-pristine/lib/http2.c /home/fen/stealthpanda/curl-local/lib/http2.c
---- curl-8.23.0-pristine/lib/http2.c	2026-10-14 08:54:05.000000000 +0300
-+++ /home/fen/stealthpanda/curl-local/lib/http2.c	2026-11-10 07:15:00.537051018 +0300
+--- a/lib/http2.c
++++ b/lib/http2.c
 @@ -68,7 +68,7 @@
  /* this is how much we want "in flight" for a stream, initially, IFF
   * nghttp2 allows us to tweak the local window size. */
  #if NGHTTP2_HAS_SET_LOCAL_WINDOW_SIZE
 -#define H2_STREAM_WINDOW_SIZE_INITIAL  (64 * 1024)
-+#define H2_STREAM_WINDOW_SIZE_INITIAL  (6 * 1024 * 1024 - 262144 + 262144)  /* STEALTHPANDA: Chrome sends 6291456 */
++#define H2_STREAM_WINDOW_SIZE_INITIAL  6291456 /* STEALTHPANDA: Chrome sends 6291456 */
  #else
  #define H2_STREAM_WINDOW_SIZE_INITIAL H2_STREAM_WINDOW_SIZE_MAX
  #endif
@@ -68,3 +67,27 @@ diff -ruN curl-8.23.0-pristine/lib/http2.c /home/fen/stealthpanda/curl-local/lib
      }
    }
  
+--- a/lib/http.c
++++ b/lib/http.c
+@@ -5038,14 +5038,17 @@
+   Curl_dynhds_set_opts(h2_headers, DYNHDS_OPT_LOWERCASE);
+   result = Curl_dynhds_add(h2_headers, STRCONST(HTTP_PSEUDO_METHOD),
+                            req->method, strlen(req->method));
+-  if(!result && scheme) {
+-    result = Curl_dynhds_add(h2_headers, STRCONST(HTTP_PSEUDO_SCHEME),
+-                             scheme, strlen(scheme));
+-  }
++  /* STEALTHPANDA: Chrome orders the pseudo-headers :method, :authority,
++   * :scheme, :path. curl's order differs and shows up in the HTTP/2
++   * fingerprint. */
+   if(!result && authority) {
+     result = Curl_dynhds_add(h2_headers, STRCONST(HTTP_PSEUDO_AUTHORITY),
+                              authority, strlen(authority));
+   }
++  if(!result && scheme) {
++    result = Curl_dynhds_add(h2_headers, STRCONST(HTTP_PSEUDO_SCHEME),
++                             scheme, strlen(scheme));
++  }
+   if(!result && req->path) {
+     result = Curl_dynhds_add(h2_headers, STRCONST(HTTP_PSEUDO_PATH),
+                              req->path, strlen(req->path));

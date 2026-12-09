@@ -823,6 +823,27 @@ fn buildNghttp2(b: *Build, target: Build.ResolvedTarget, optimize: std.lang.Opti
     return lib;
 }
 
+// STEALTHPANDA: copy the pristine curl tree and apply the HTTP/2 fingerprint
+// patch. The copy is a build-graph output, so Zig caches it and only re-runs
+// when the patch or the dependency changes.
+fn patchedCurlSource(b: *Build, dep: *Build.Dependency) std.Build.LazyPath {
+    const run = b.addSystemCommand(&.{
+        "sh", "-c",
+        \\set -eu
+        \\src="$1"; out="$2"; patch_file="$3"
+        \\rm -rf "$out"
+        \\mkdir -p "$out"
+        \\cp -R "$src"/. "$out"/
+        \\patch -p1 -s -d "$out" < "$patch_file"
+        ,
+        "sh",
+    });
+    run.addDirectoryArg(dep.path("."));
+    const out = run.addOutputDirectoryArg2("curl-patched", .{});
+    run.addFileArg(b.path("patches/curl-8.23.0-chrome-h2-settings.patch"));
+    return out;
+}
+
 fn buildCurl(
     b: *Build,
     target: Build.ResolvedTarget,
@@ -832,9 +853,17 @@ fn buildCurl(
 ) *Build.Step.Compile {
     const dep = b.dependency("curl", .{});
 
+    // STEALTHPANDA: Chrome's HTTP/2 SETTINGS and connection WINDOW_UPDATE live
+    // in lib/http2.c. Patch a copy of the pristine curl tree during the build
+    // so a stock build ships Chrome's HTTP/2 fingerprint instead of curl's.
+    const curl_src = if (target.result.os.tag == .windows)
+        dep.path(".")
+    else
+        patchedCurlSource(b, dep);
+
     const mod = cLibModule(b, target, optimize, is_tsan);
-    mod.addIncludePath(dep.path("lib"));
-    mod.addIncludePath(dep.path("include"));
+    mod.addIncludePath(curl_src.path(b, "lib"));
+    mod.addIncludePath(curl_src.path(b, "include"));
 
     const os = target.result.os.tag;
     const abi = target.result.abi;
@@ -1045,7 +1074,7 @@ fn buildCurl(
 
     const curl_config = b.addConfigHeader(.{
         .include_path = "curl_config.h",
-        .style = .{ .cmake = dep.path("lib/curl_config-cmake.h.in") },
+        .style = .{ .cmake = curl_src.path(b, "lib/curl_config-cmake.h.in") },
     }, .{
         .CURL_EXTERN_SYMBOL = "__attribute__ ((__visibility__ (\"default\"))",
     });
@@ -1053,9 +1082,9 @@ fn buildCurl(
 
     const lib = sectionize(b.addLibrary(.{ .name = "curl", .root_module = mod }), section);
     mod.addConfigHeader(curl_config);
-    lib.installHeadersDirectory(dep.path("include/curl"), "curl", .{});
+    lib.installHeadersDirectory(curl_src.path(b, "include/curl"), "curl", .{});
     mod.addCSourceFiles(.{
-        .root = dep.path("lib"),
+        .root = curl_src.path(b, "lib"),
         .flags = &.{
             "-D_GNU_SOURCE",
             "-DHAVE_CONFIG_H",

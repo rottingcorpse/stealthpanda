@@ -11,6 +11,39 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 - **minor** (1.x.0) — new features or widened browser-API surface
 - **major** (x.0.0) — breaking changes
 
+## 1.3.5 — 2026-12-09
+
+- HTTP/2 fingerprint now matches Chrome 158 exactly: the initial SETTINGS
+  (HEADER_TABLE_SIZE 65536, ENABLE_PUSH 0, INITIAL_WINDOW_SIZE 6291456,
+  MAX_HEADER_LIST_SIZE 262144), the connection WINDOW_UPDATE of 15663105, and
+  the pseudo-header order `:method, :authority, :scheme, :path` (curl sent
+  `:method, :scheme, :authority, :path`). The curl patch is applied to a
+  build-time copy of the dependency, so a stock `make build` ships it instead
+  of requiring a hand-patched dependency tree. Measured against tls.peet.ws:
+  the Akamai HTTP/2 fingerprint is byte-identical to Chrome 158's.
+- `WEBGL_debug_renderer_info` answers `"Google Inc. (Intel)"` for
+  UNMASKED_VENDOR_WEBGL instead of a bare `"Intel"`: Chrome reports the ANGLE
+  form `Google Inc. (<GL vendor>)`. The bare form was a browser that cannot
+  exist next to the ANGLE-shaped renderer string.
+- The curl patch header now uses `a/` and `b/` labels rather than paths from
+  the tree it was developed in, so it applies with `-p1` anywhere.
+- `tools/stealth-bench.mjs`: a navigation that outlives the CDP command
+  timeout (lightpanda answers `Page.navigate` at load, Chrome at commit) now
+  falls through to DOM sampling instead of recording a blank page. Proxy
+  latency made this visible; two sites were scored blank purely on the
+  command timeout.
+- Stealth Bench V1 on 1.3.5 through a single sticky US residential IP:
+  **64/80 (80.0%)** with `tools/stealth-bench.mjs` (visit-only). The same
+  runner scores 47/80 and 48/80 on the non-US residential egress used
+  earlier, where stock Chrome 158 scores 57/80 and 61/80 in paired runs. The
+  2026-11-10 figure of 72/80 used an agent-driven runner and a different
+  judge; the visit-only runner does not click or scroll and counts a page
+  with no rendered text as blocked, so 64/80 is a lower bound for the same
+  IP class, not a regression against 72. The 16 blocks: zoro.com,
+  science.org, nestle.com, wayfair.com, pacsun.com, ralphlauren.com,
+  anthropologie.com, kohls.com, wsj.com, g2.com, hermes.com, boots.com,
+  davidjones.com, smythstoys.com, ray-ban.com, macys.com.
+
 ## 1.3.4 — 2026-12-09
 
 - Documentation: bench and instrument conditions are now described by their

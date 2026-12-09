@@ -24,6 +24,13 @@ HASH_RE = re.compile(r'Hash: -?\d+')
 # presence, not value.
 COUNTER_RE = re.compile(r'"(errorStacklength)": \d+')
 
+# Rows this release deliberately moves, with the value it must move to.
+# 1.3.5 reports the ANGLE form of UNMASKED_VENDOR_WEBGL ("Google Inc.
+# (Intel)") instead of a bare "Intel"; the detector's row shows the change.
+INTENDED_ROWS = {
+    'WebGL Vendor': re.compile(r'WebGL Vendor = Google Inc\. \(Intel\)'),
+}
+
 def norm_row(r):
     r = UA_RE.sub('<UA>', r)
     r = HASH_RE.sub('Hash: #', r)
@@ -57,8 +64,12 @@ def main():
          f"missing={missing or 'none'} added={added or 'none'}")
 
     diff = [k for k in sorted(set(b) & set(s)) if b[k] != s[k]]
-    gate('every row identical (UA normalized)', not diff, diff or 'identical')
-    for k in diff[:12]:
+    intended = [k for k in diff if k in INTENDED_ROWS]
+    unintended = [k for k in diff if k not in INTENDED_ROWS]
+    gate('every row identical (UA normalized)', not unintended, unintended or 'identical')
+    for k in intended:
+        gate(f'{k} moved to the intended value', INTENDED_ROWS[k].search(s[k]) is not None, s[k][:120])
+    for k in unintended[:12]:
         print(f"       [{k}]\n         base   : {b[k][:170]}\n         subject: {s[k][:170]}")
 
     # No new failing/undefined/absent cells.
