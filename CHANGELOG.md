@@ -11,6 +11,13 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 - **minor** (1.x.0) — new features or widened browser-API surface
 - **major** (x.0.0) — breaking changes
 
+## 1.3.3 — 2026-12-09
+
+- Documentation: the Stealth Bench re-check row now states the measured facts
+  precisely — the same 12 sites pass stock Chrome in both pairs and fail here
+  in both, and one site goes the other way — instead of implying a fixed
+  per-run total gap. No browser-behaviour change.
+
 ## 1.3.2 — 2026-12-09
 
 - `navigator.connection.onchange` is a writable event-handler property, as in
