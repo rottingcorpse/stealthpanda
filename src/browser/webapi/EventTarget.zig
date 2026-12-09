@@ -50,6 +50,9 @@ const VisualViewport = @import("VisualViewport.zig");
 const BroadcastChannel = @import("BroadcastChannel.zig");
 const WorkerGlobalScope = @import("WorkerGlobalScope.zig");
 
+// STEALTHPANDA: navigator.connection is an EventTarget in Chrome.
+const NetworkInformation = @import("../../stealth/webapi/NetworkInformation.zig");
+
 const WebSocket = @import("net/WebSocket.zig");
 const EventSource = @import("net/EventSource.zig");
 const CookieStore = @import("storage/CookieStore.zig");
@@ -108,6 +111,7 @@ pub const Type = enum(u8) {
     model_context,
     navigation,
     navigation_history_entry,
+    network_information,
     node,
     notification,
     offscreen_canvas,
@@ -159,6 +163,7 @@ pub fn Subtype(comptime tag: Type) type {
         .model_context => ModelContext,
         .navigation => Navigation,
         .navigation_history_entry => NavigationHistoryEntry,
+        .network_information => NetworkInformation.NetworkInformation,
         .node => Node,
         .notification => Notification,
         .offscreen_canvas => OffscreenCanvas,
@@ -465,6 +470,7 @@ pub fn format(self: *EventTarget, writer: *std.Io.Writer) !void {
         .payment_response => writer.writeAll("<PaymentResponse>"),
         .permission_status => writer.writeAll("<PermissionStatus>"),
         .navigation_history_entry => writer.writeAll("<NavigationHistoryEntry>"),
+        .network_information => writer.writeAll("<NetworkInformation>"),
     };
 }
 
@@ -491,6 +497,7 @@ pub fn toString(self: *EventTarget) []const u8 {
         .model_context => return "[object ModelContext]",
         .navigation => return "[object Navigation]",
         .navigation_history_entry => return "[object NavigationHistoryEntry]",
+        .network_information => return "[object NetworkInformation]",
         .node => return "[object Node]",
         .notification => return "[object Notification]",
         .offscreen_canvas => return "[object OffscreenCanvas]",

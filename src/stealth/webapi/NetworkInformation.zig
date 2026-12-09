@@ -3,9 +3,10 @@
 // bladebro's battery probes `navigator.connection.effectiveType` and
 // vectors.html checks the connection-api.
 //
-// Reference values (Chrome 158): effectiveType "4g",
-// rtt 100, downlink 1.55, saveData false; proto keys constructor/downlink/
-// effectiveType/onchange/rtt/saveData.
+// Reference values (Chrome 158): effectiveType "4g", rtt 100, downlink 1.55,
+// saveData false; proto keys constructor/downlink/effectiveType/onchange/
+// rtt/saveData, with EventTarget as the prototype's prototype
+// (`navigator.connection instanceof EventTarget` is true).
 //
 // New file in the stealthpanda fork (AGPL-3.0); no bladebro code.
 
@@ -18,20 +19,23 @@ pub fn registerTypes() []const type {
 }
 
 pub const NetworkInformation = struct {
-    // A zero-size inline struct would share the Navigator's identity key
-    // (both would hash their address). `_pad` keeps this object addressable;
-    // Navigator now allocates it lazily, so its layout cannot alias either.
-    _pad: bool = false,
-    // Chrome's `connection.onchange` is a writable event-handler property.
-    // A getter with no setter made `connection.onchange = fn` throw
-    // `TypeError: Cannot assign to read only property 'onchange'`, which
-    // douyin.com hit during bootstrap. A Function.Global is a page-tracked
-    // v8 global (not a call-local handle), so the handler survives the
-    // assignment call and the getter returns the same function.
-    _onchange: ?js.Function.Global = null,
+    // NetworkInformation is an EventTarget in Chrome, and `onchange` is an
+    // ordinary event-handler property: writable, with addEventListener
+    // alongside it. A getter-only accessor made `connection.onchange = fn`
+    // throw `TypeError: Cannot assign to read only property 'onchange'`
+    // (douyin.com aborted its bootstrap on it). The object is allocated like
+    // Geolocation rather than inline, so its address cannot alias the
+    // Navigator's identity when the struct grows.
+    _proto: *EventTarget,
+
+    pub const Proto = EventTarget;
 
     pub fn init(exec: *const Execution) !*NetworkInformation {
-        return exec._factory.create(NetworkInformation{});
+        return exec._factory.eventTarget(NetworkInformation{ ._proto = undefined });
+    }
+
+    pub fn asEventTarget(self: *NetworkInformation) *EventTarget {
+        return self._proto;
     }
 
     fn getEffectiveType(_: *const NetworkInformation) []const u8 {
@@ -50,19 +54,12 @@ pub const NetworkInformation = struct {
         return false;
     }
 
-    fn getOnChange(self: *const NetworkInformation) ?js.Function.Global {
-        return self._onchange;
+    fn getOnChange(self: *NetworkInformation, exec: *js.Execution) ?js.Function.Global {
+        return exec.getHandler(self.asEventTarget(), "change");
     }
 
-    fn setOnChange(self: *NetworkInformation, value: ?EventTarget.HandlerValue) void {
-        // Chrome clears the handler on null and replaces it on a new
-        // function; any other value (5, an object) also becomes null. The
-        // HandlerValue union accepts anything so the conversion does not
-        // reject the assignment with a TypeError.
-        if (self._onchange) |old| {
-            old.deinit();
-        }
-        self._onchange = EventTarget.HandlerValue.function(value);
+    fn setOnChange(self: *NetworkInformation, value: ?EventTarget.HandlerValue, exec: *js.Execution) !void {
+        return exec.setHandler(self.asEventTarget(), "change", EventTarget.HandlerValue.function(value));
     }
 
     pub const JsApi = struct {

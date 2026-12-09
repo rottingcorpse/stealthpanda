@@ -245,7 +245,11 @@ pub const LoadResources = packed struct(u6) {
 
 pub const ExperimentalFeatures = packed struct(u6) {
     cors: bool = false, // ignored, kept only for backward compatibility.
-    serviceworker: bool = false,
+    // STEALTHPANDA: Chrome exposes Service Workers on every secure page.
+    // `'serviceWorker' in navigator` is a one-line feature check, so the
+    // stealth build enables the (tested) implementation by default; the
+    // stood-down internal-test build keeps it off, as upstream does.
+    serviceworker: bool = lp.build_config.stealth_surface,
     privatecache: bool = false,
     animation: bool = false,
     webgl: bool = false,
@@ -1496,6 +1500,17 @@ pub fn parseArgs(allocator: Allocator, proc_args: std.process.Args) !Config {
 
     var config = try Config.init(allocator, exec_name, command);
     config.command = invoked;
+
+    // STEALTHPANDA: a proxy without an explicit timezone leaves the browser
+    // presenting the host's zone while the exit IP is somewhere else. A page
+    // reads the mismatch directly (Intl.DateTimeFormat, Date offsets), so say
+    // it at startup instead of leaving it implicit.
+    if (config.httpProxy() != null and config.timezone() == null) {
+        log.warn(.app, "proxy without --timezone", .{
+            .hint = "the browser will present the host timezone; pass --timezone matching the proxy exit",
+        });
+    }
+
     return config;
 }
 

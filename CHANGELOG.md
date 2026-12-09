@@ -11,6 +11,35 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 - **minor** (1.x.0) — new features or widened browser-API surface
 - **major** (x.0.0) — breaking changes
 
+## 1.3.6 — 2026-12-09
+
+- `navigator.connection` is a real `EventTarget`, as in Chrome:
+  `instanceof EventTarget` is true, `addEventListener`/`removeEventListener`/
+  `dispatchEvent` are present, and `onchange` is a writable handler backed by
+  the page's listener list. The 1.3.2 object had the writable property but
+  not the prototype chain.
+- `navigator.presentation` and `navigator.scheduling` exist with Chrome's
+  shape (`defaultRequest`/`receiver` null, `isInputPending()` false). Missing
+  objects were a one-line feature check.
+- Service workers are enabled in stealth builds. On secure pages
+  `'serviceWorker' in navigator` is true and registration/activation works;
+  the stood-down internal-test build keeps the upstream default (off). This
+  removes a feature check that Incapsula/reese84 and Cloudflare challenge
+  scripts read.
+- `document.fonts.size` no longer adds the four bundled faces. Chrome's
+  FontFaceSet is document-scoped: it lists the page's `@font-face` entries,
+  not installed fonts, so a page with none reports 0. The 1.3.1 change was
+  based on the opposite reading and made every page differ from Chrome.
+- A proxy without `--timezone` now logs a warning at startup: the browser
+  would present the host zone against a foreign exit IP, which a page reads
+  from `Intl`/`Date`. The 2026-12-09 US-proxy bench ran in that state.
+- Stealth Bench V1 on 1.3.6 through a sticky US residential IP, timezone
+  aligned to the exit (`tools/stealth-bench.mjs`, visit-only): **63/80
+  (78.8%)**. 1.3.5 on a different US exit scored 64/80. The coherence fixes
+  moved one site each way (science.org now passes; lululemon.com and
+  seatgeek.com newly block), inside run-to-run variance, so the aggregate is
+  unchanged; the local non-US score stayed at 48/80.
+
 ## 1.3.5 — 2026-12-09
 
 - HTTP/2 fingerprint now matches Chrome 158 exactly: the initial SETTINGS

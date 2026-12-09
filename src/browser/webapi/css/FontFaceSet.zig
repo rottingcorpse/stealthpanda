@@ -20,7 +20,6 @@ const std = @import("std");
 const lp = @import("lightpanda");
 
 const js = @import("../../js/js.zig");
-const stealth_identity = @import("../../../stealth/identity.zig");
 const Page = @import("../../Page.zig");
 const Frame = @import("../../Frame.zig");
 
@@ -74,25 +73,13 @@ pub fn getReady(_: *FontFaceSet, frame: *Frame) !js.Promise {
     return frame.js.local.?.resolvePromise({});
 }
 
-/// The TrueType faces compiled into the binary (src/rust/render/fonts).
-/// Enumerated here so `document.fonts` describes what can actually be
-/// rasterised rather than an empty set.
-const bundled_faces = [_][]const u8{
-    "DejaVu Sans",
-    "DejaVu Sans Bold",
-    "DejaVu Sans Mono",
-    "DejaVu Sans Mono Bold",
-};
-
-// Faces passed to add(), plus a stand-in for each family load() was asked for,
-// plus the faces this binary actually bundles. A browser with no fonts at all
-// is a bot tell: Chrome reports ~89 on a stock desktop, and
-// `document.fonts.size` is a one-line headless check.
-// Stood-down (internal test) builds report only the registered faces, which is
-// what upstream's own test asserts.
+// Faces passed to add(), plus a stand-in for each family load() asked for.
+// Chrome's FontFaceSet is document-scoped: it holds the page's @font-face
+// entries, not the fonts installed on the machine, so a page that declares
+// none sees size 0. Bundling binary fonts into this set was a self-inflicted
+// divergence from Chrome.
 fn getSize(self: *const FontFaceSet) u32 {
-    const bundled: usize = if (stealth_identity.enabled) bundled_faces.len else 0;
-    return @intCast(self._faces.items.len + bundled);
+    return @intCast(self._faces.items.len);
 }
 
 // check(font, text?) - always true; headless has no real fonts to check.

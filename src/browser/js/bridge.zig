@@ -1335,6 +1335,8 @@ pub const PageJsApis = flattenTypes(&.{
     @import("../../stealth/webapi/SpeechSynthesis.zig"),
     @import("../../stealth/webapi/ChromeNamespace.zig"),
     @import("../../stealth/webapi/NetworkInformation.zig"),
+    @import("../../stealth/webapi/Presentation.zig"),
+    @import("../../stealth/webapi/Scheduling.zig"),
     @import("../../stealth/webapi/MediaDevices.zig"),
     // STEALTHPANDA: WebGL fingerprint surface.
     @import("../../stealth/webapi/WebGL.zig"),

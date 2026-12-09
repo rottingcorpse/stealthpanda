@@ -57,7 +57,7 @@ comptime {
     // Ensure we don't cause an identity map conflict. Because _geolocation is
     // lazy and, for now, Zig orders the highest-aligned field first, none of
     // the other fields land at offset 0.
-    for ([_][]const u8{ "_plugins", "_mime_types", "_permissions", "_storage", "_ua_data", "_languages_cache", "_media_devices", "_gpu" }) |name| {
+    for ([_][]const u8{ "_plugins", "_mime_types", "_permissions", "_storage", "_ua_data", "_languages_cache", "_media_devices", "_gpu", "_presentation", "_scheduling" }) |name| {
         if (@offsetOf(Navigator, name) == 0) @compileError(name ++ " aliases the Navigator");
     }
 }
@@ -68,6 +68,8 @@ _mime_types: MimeTypeArray = .{},
 _connection: ?*stealth.NetworkInformation = null,
 _media_devices: stealth.MediaDevices = .{},
 _gpu: stealth.GPU = .{},
+_presentation: stealth.Presentation = .{},
+_scheduling: stealth.Scheduling = .{},
 _permissions: Permissions = .{},
 _geolocation: ?*Geolocation = null,
 _storage: StorageManager = .{},
@@ -335,6 +337,14 @@ fn getGpu(self: *Navigator) *stealth.GPU {
     return &self._gpu;
 }
 
+fn getPresentation(self: *Navigator) *stealth.Presentation {
+    return &self._presentation;
+}
+
+fn getScheduling(self: *Navigator) *stealth.Scheduling {
+    return &self._scheduling;
+}
+
 fn getBattery(_: *Navigator, exec: *const Execution) !js.Promise {
     // Desktop without a battery (reference Chrome): charging, full,
     // chargingTime 0, dischargingTime Infinity.
@@ -513,6 +523,8 @@ pub const JsApi = struct {
     pub const connection = bridge.accessor(Navigator.getConnection, null, .{});
     pub const mediaDevices = bridge.accessor(Navigator.getMediaDevices, null, .{});
     pub const gpu = bridge.accessor(Navigator.getGpu, null, .{});
+    pub const presentation = bridge.accessor(Navigator.getPresentation, null, .{});
+    pub const scheduling = bridge.accessor(Navigator.getScheduling, null, .{});
     // STEALTHPANDA: Chrome exposes getBattery; stock lightpanda (like
     // Firefox) does not. Stood-down (internal test) builds omit it so
     // `typeof navigator.getBattery` is undefined as the stock tests expect.
