@@ -11,6 +11,56 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 - **minor** (1.x.0) — new features or widened browser-API surface
 - **major** (x.0.0) — breaking changes
 
+## 1.3.2 — 2026-12-09
+
+- `navigator.connection.onchange` is a writable event-handler property, as in
+  Chrome. A getter-only accessor made `connection.onchange = fn` throw
+  `TypeError: Cannot assign to read only property 'onchange'`; douyin.com hit
+  it during bootstrap and aborted its initialisation. The handler is stored as
+  a page-tracked v8 global (the getter returns the same function, a
+  non-callable assignment clears it), and the object is allocated lazily
+  instead of inline, so its address can no longer alias the Navigator's.
+- A long-lived CDP session no longer wedges after a dozen navigations. A Page
+  keeps every iframe's V8 context until `Page.deinit`, and a client that only
+  drives `Page.navigate` never reached a destruction-queue drain, so retired
+  pages accumulated contexts until `MAX_CONTEXTS` (128) made every later
+  navigation fail with `TooManyContexts` — permanently, because the live page
+  held the contexts. Root navigations now drain retired pages first, the cap
+  is 1024, and the check runs before any allocation. Reproduced on 1.3.1
+  (genius.com, then every navigation failed) and fixed here.
+- Privacy: the release-gate baselines stored the capture host's real IANA
+  timezone. The gate only needs both sides to agree, so the capture layer now
+  writes a `<host-tz>` placeholder (and `tzOffset: 0`) and the committed
+  baselines were scrubbed to match. Nothing in the repository now names the
+  machine, place or network a capture came from.
+- `tools/stealth-bench.mjs`: the Stealth Bench V1 runner used for the 1.3.1
+  check is committed, so the 80-site number can be reproduced. It visits each
+  task's site in one persistent session and classifies block vs. pass from
+  page signatures plus a content floor.
+- Bench re-check on 1.3.2 (2026-12-09), 80 sites, one persistent profile,
+  `tools/stealth-bench.mjs`: **47/80 and 48/80** on this host's non-US
+  residential egress, against **57/80 and 61/80 for stock Chrome 158**
+  measured in the same two pairs on the same host, IP, runner and classifier.
+  The runner is visit-only (navigate, wait up to 30s for the best render) and
+  counts a page as blocked on an anti-bot wall signature or when nothing
+  rendered; it is stricter than an agent that clicks and scrolls. Run-to-run
+  movement is a few sites on both sides; the consistent gap is 12 sites.
+- The 1.3.1 figure of 46/80 recorded earlier today is not a valid reference:
+  that run hit the context-exhaustion bug above at the eleventh site, so
+  every later navigation failed. The 1.3.0 figure of 44/80 came from the same
+  broken runner and has the same defect. The 2026-11-10 figure of 72/80 was
+  measured through a US residential proxy with an agent-driven runner and a
+  different judge; stock Chrome itself reaches only 57–63/80 from this host,
+  so 72 is not reachable here by any browser, and the controlled comparison
+  above is the one to hold this build to.
+- Sites stock Chrome passes in both runs and this build does not (12):
+  anntaylor.com, boots.com, davidjones.com, doordash.com, expedia.com (429),
+  macys.com, mckinsey.com, ralphlauren.com, smythstoys.com, temu.com (400),
+  wayfair.com, zillow.com. One site goes the other way in both runs
+  (priceline.com). Three of the twelve return nothing at all to this build
+  (boots.com, davidjones.com, smythstoys.com) while Chrome renders them —
+  grounds for the next investigation.
+
 ## 1.3.1 — 2026-12-08
 
 - Canvas 2D honours `fillStyle`/`strokeStyle`. `rasterFillText` wrote only

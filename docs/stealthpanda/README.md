@@ -83,6 +83,18 @@ interstitial and StealthPanda passes. 80/80 from that infrastructure is
 impossible for any browser; the ceiling is IP-pool reputation plus one
 IPv6-only asset.
 
+### 2026-12-09 re-check: egress-bounded
+
+Those numbers need that infrastructure to reproduce. On a different,
+non-US residential egress, measured with `tools/stealth-bench.mjs` (visit
+only, one persistent session, same classifier on both sides), 1.3.2 scores
+**47/80 and 48/80** while **stock Chrome 158 scores 57/80 and 61/80** in the
+same two pairs on the same host, IP, runner and classifier. The consistent
+gap is 12 sites; Chrome itself cannot reach 72 here, so the absolute figure
+is a property of the exit IP, not of the browser. The per-vendor and
+per-site tables below are the 2026-11-10 US-proxy run and are kept as a
+record of those conditions.
+
 ### Per-vendor
 
 | Vendor | StealthPanda | BladeBro |

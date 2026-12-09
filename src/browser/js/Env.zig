@@ -45,7 +45,14 @@ const log = lp.log;
 const JsApis = bridge.JsApis;
 const Allocator = std.mem.Allocator;
 
-const MAX_CONTEXTS = if (lp.build_config.wpt_extensions) 8192 else 128;
+// A Page keeps every context its frames created until Page.deinit: a
+// detached iframe's window must stay usable while JS can still reference it
+// (Chrome keeps it alive too), so detaching does not free its realm. A long
+// single-page session that churns ad iframes therefore reaches this cap
+// without ever navigating. 128 was low enough for one ad-heavy page to
+// exhaust the isolate; 1024 keeps a bounded worst case while leaving room
+// for the churn real pages generate.
+const MAX_CONTEXTS = if (lp.build_config.wpt_extensions) 8192 else 1024;
 
 fn initClassIds() void {
     inline for (JsApis, 0..) |JsApi, i| {
@@ -302,6 +309,14 @@ fn _createContext(self: *Env, global: anytype, params: ContextParams) !*Context 
     const T = @TypeOf(global);
     const is_frame = T == *Frame;
 
+    // Check the cap before allocating anything: failing after creating the
+    // arena, microtask queue and v8::Context left that machinery behind, and
+    // a root navigation that hits the cap used to wedge the session (the new
+    // Page could not be created and the old one kept its contexts).
+    if (self.contexts.items.len >= MAX_CONTEXTS) {
+        return error.TooManyContexts;
+    }
+
     const context_arena = try self.app.arena_pool.acquire(.medium, params.debug_name);
     errdefer context_arena.release();
 
@@ -426,9 +441,6 @@ fn _createContext(self: *Env, global: anytype, params: ContextParams) !*Context 
     // a v8 context, we can get our context out
     v8.v8__Context__SetAlignedPointerInEmbedderData(v8_context, 1, @ptrCast(context));
 
-    if (self.contexts.items.len >= MAX_CONTEXTS) {
-        return error.TooManyContexts;
-    }
     try self.contexts.append(self.allocator, context);
 
     return context;

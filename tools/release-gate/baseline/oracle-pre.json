@@ -16,7 +16,7 @@
   "winSyms": "",
   "pdfViewer": true,
   "cookieEnabled": true,
-  "tz": "Europe/Minsk",
+  "tz": "<host-tz>",
   "voices": 0,
   "dnt": "null",
   "gpuApi": true,

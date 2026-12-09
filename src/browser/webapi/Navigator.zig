@@ -57,7 +57,7 @@ comptime {
     // Ensure we don't cause an identity map conflict. Because _geolocation is
     // lazy and, for now, Zig orders the highest-aligned field first, none of
     // the other fields land at offset 0.
-    for ([_][]const u8{ "_plugins", "_mime_types", "_permissions", "_storage", "_ua_data", "_languages_cache" }) |name| {
+    for ([_][]const u8{ "_plugins", "_mime_types", "_permissions", "_storage", "_ua_data", "_languages_cache", "_media_devices", "_gpu" }) |name| {
         if (@offsetOf(Navigator, name) == 0) @compileError(name ++ " aliases the Navigator");
     }
 }
@@ -65,7 +65,7 @@ comptime {
 _plugins: PluginArray = .{},
 _mime_types: MimeTypeArray = .{},
 // STEALTHPANDA: Tier-1 surface singletons.
-_connection: stealth.NetworkInformation = .{},
+_connection: ?*stealth.NetworkInformation = null,
 _media_devices: stealth.MediaDevices = .{},
 _gpu: stealth.GPU = .{},
 _permissions: Permissions = .{},
@@ -315,8 +315,16 @@ fn getMimeTypes(self: *Navigator) *MimeTypeArray {
 }
 
 // STEALTHPANDA: Tier-1 surface getters + getBattery.
-fn getConnection(self: *Navigator) *stealth.NetworkInformation {
-    return &self._connection;
+// Lazily allocated like Geolocation: an inline NetworkInformation used to
+// land at offset 0 of Navigator once it grew an 8-byte-aligned field, which
+// aliased the Navigator identity (`navigator.connection === navigator`).
+fn getConnection(self: *Navigator, exec: *const Execution) !*stealth.NetworkInformation {
+    if (self._connection) |connection| {
+        return connection;
+    }
+    const connection = try stealth.NetworkInformation.init(exec);
+    self._connection = connection;
+    return connection;
 }
 
 fn getMediaDevices(self: *Navigator) *stealth.MediaDevices {
@@ -526,6 +534,39 @@ test "WebApi: Navigator" {
     );
     try testing.htmlRunner("navigator", .{ .inject_script = version_script });
     try testing.htmlRunner("beacon.html", .{ .load_resources = .{ .beacon = true, .iframe = true } });
+}
+
+test "WebApi: connection.onchange is a writable event handler" {
+    const frame = try testing.createFrame();
+    defer testing.test_session.closeAllPages();
+    var ls: js.Local.Scope = undefined;
+    frame.js.localScope(&ls);
+    defer ls.deinit();
+
+    // Chrome's `connection.onchange` is a settable event-handler property.
+    // Exposing it with a getter only made `navigator.connection.onchange =
+    // fn` throw `TypeError: Cannot assign to read only property 'onchange'`;
+    // douyin.com's bootstrap aborted on exactly that.
+    const value = try ls.local.exec(
+        \\ (() => {
+        \\   const connection = navigator.connection;
+        \\   const handler = () => {};
+        \\   connection.onchange = handler;
+        \\   const installed = connection.onchange === handler;
+        \\   connection.onchange = null;
+        \\   return JSON.stringify({
+        \\     installed,
+        \\     cleared: connection.onchange === null,
+        \\     distinct: connection !== navigator,
+        \\     coerced: (() => { connection.onchange = 5; return connection.onchange === null; })(),
+        \\   });
+        \\ })()
+    , null);
+    const text = try value.toStringSlice();
+    try testing.expect(std.mem.find(u8, text, "\"installed\":true") != null);
+    try testing.expect(std.mem.find(u8, text, "\"cleared\":true") != null);
+    try testing.expect(std.mem.find(u8, text, "\"distinct\":true") != null);
+    try testing.expect(std.mem.find(u8, text, "\"coerced\":true") != null);
 }
 
 test "WebApi: Navigator.languages is frozen and override-invalidated" {

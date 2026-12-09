@@ -91,6 +91,10 @@ async function main() {
     const v = await cdp.eval(battery);
     if (typeof v !== 'string') throw new Error('battery did not return JSON');
     const map = JSON.parse(v);
+    // BladeBro's battery reports `tz`. Replace it with a placeholder before
+    // anything is written: these captures are committed as fixtures, and a
+    // real IANA zone would pin the machine that produced them.
+    if ('tz' in map) map.tz = '<host-tz>';
     writeFileSync(outPath, JSON.stringify({ label, mode, url, map }, null, 1));
     console.log(`[${label}] wrote ${outPath}: ${Object.keys(map).length} keys; ua=${map.ua}; inner=${map.innerW}x${map.innerH} outer=${map.outerW}x${map.outerH} gl=${map.glUnmaskedRenderer}`);
   } finally {

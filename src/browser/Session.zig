@@ -956,6 +956,14 @@ fn processRootQueuedNavigation(self: *Session, page: *Page) !void {
 // queued-navigation path (processRootQueuedNavigation) and the CDP entry point
 // (initiateRootNavigation); each caller owns any arena tied to `url`/`opts`.
 fn replaceRootImmediate(self: *Session, frame_id: u32, url: [:0]const u8, opts: Frame.NavigateOpts) !void {
+    // A retired Page still holds every V8 context its frames ever created
+    // (an iframe's context is released at Page.deinit, not on detach). A
+    // CDP client that only drives Page.navigate never reaches another drain
+    // point, so those contexts pile up across navigations until
+    // MAX_CONTEXTS makes every later navigation fail. Free them here, before
+    // the new Page asks for a context of its own.
+    self.processDestroyQueues();
+
     if (self.livePage(frame_id)) |page| {
         self.tearDownPage(page);
     } else if (comptime lp.IS_DEBUG) {
@@ -975,6 +983,10 @@ fn replaceRootImmediate(self: *Session, frame_id: u32, url: [:0]const u8, opts: 
 // trip — Runtime.evaluate, DOM.*, etc. continue to operate on the OLD page
 // until commitPendingPage swaps the pointer when response headers arrive.
 pub fn initiateRootNavigation(self: *Session, frame_id: u32, url: [:0]const u8, opts: Frame.NavigateOpts) !void {
+    // See replaceRootImmediate: release the retired Pages (and the V8
+    // contexts their frames hold) before allocating the pending Page.
+    self.processDestroyQueues();
+
     const live = self.livePage(frame_id) orelse {
         lp.assert(false, "Session.initiateRootNavigation - no live page", .{});
     };
@@ -1178,6 +1190,29 @@ test "Session: retiring a pending page destroys it once" {
 
     // Would deinit `pending` twice if it had been queued twice.
     session.processDestroyQueues();
+}
+
+test "Session: a root navigation reclaims retired pages' contexts" {
+    const session = testing.test_session;
+    defer session.closeAllPages();
+
+    // Two live pages, so one can be retired while the other navigates.
+    const retired = (try session.createPage()).page().?;
+    const live = (try session.createPage()).page().?;
+    const contexts_before = session.browser.env.contexts.items.len;
+
+    // A committed navigation leaves the old page queued, its contexts still
+    // alive (an iframe's realm is only released at Page.deinit).
+    session.closePage(retired.frame._frame_id);
+    try testing.expectEqual(1, session._page_destruction_queue.items.len);
+
+    // The next root navigation must drain that queue before allocating its
+    // own page. The retired page's context is freed and the navigating page's
+    // context is created, so the count is unchanged; without the drain it
+    // grows by one on every navigation until MAX_CONTEXTS wedges the session.
+    try session.replaceRootImmediate(live.frame._frame_id, "about:blank", .{});
+    try testing.expectEqual(contexts_before, session.browser.env.contexts.items.len);
+    try testing.expectEqual(1, session._page_destruction_queue.items.len);
 }
 
 test "Session: a root navigation whose submit fails commits an error document" {

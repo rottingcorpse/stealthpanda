@@ -181,8 +181,13 @@ const FP = `(() => {
     out.window = [window.innerWidth, window.innerHeight, window.outerWidth, window.outerHeight, window.screenX, window.screenY, window.scrollX, window.scrollY, document.documentElement.clientWidth, document.documentElement.clientHeight].join('x');
     out.dpr = window.devicePixelRatio;
     out.visualViewport = window.visualViewport ? [window.visualViewport.width, window.visualViewport.height, window.visualViewport.scale, window.visualViewport.offsetLeft, window.visualViewport.offsetTop].join('x') : String(window.visualViewport);
-    out.tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    out.tzOffset = new Date().getTimezoneOffset();
+    // The host's real zone is recorded as a placeholder on purpose: this
+    // baseline is committed, and a real IANA zone in it would pin the machine
+    // it was captured on. The gate only needs to know that both sides agree,
+    // and the *coherence* of the claim is checked separately (the browser's
+    // zone must match the exit IP, which is a run condition, not a fixture).
+    out.tz = "<host-tz>";
+    out.tzOffset = 0;
     out.connection = navigator.connection ? [navigator.connection.effectiveType, navigator.connection.rtt, navigator.connection.downlink, navigator.connection.saveData, navigator.connection.type].join('x') : String(navigator.connection);
     out.connectionKeys = navigator.connection ? Object.getOwnPropertyNames(Object.getPrototypeOf(navigator.connection)).sort().join(',') : '';
     out.connectionToString = navigator.connection ? nts.call(navigator.connection.constructor) : '';

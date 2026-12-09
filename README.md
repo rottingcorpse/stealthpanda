@@ -51,7 +51,7 @@ vendored dependencies and are enabled with the reviewed patches in
 
 | Instrument | Result |
 |---|---|
-| Stealth Bench V1 (80 sites, 11 anti-bot vendors) | **72/80 (90%)** — BladeBro's published score: 68/80 (85%). Measured 2026-11-10; not re-run for 1.3.0 |
+| Stealth Bench V1 (80 sites, 11 anti-bot vendors) | **47–48/80 (59–60%)** measured 2026-12-09 with `tools/stealth-bench.mjs` on a non-US residential egress, against **57–61/80 for stock Chrome 158 measured in the same two pairs on the same host, IP, runner and classifier** — the absolute score is bounded by the egress, and the reproducible signal is StealthPanda vs. Chrome. The earlier **72/80 (90%)** was measured 2026-11-10 through a US residential proxy with an agent-driven runner and a different judge (BladeBro's published score: 68/80); stock Chrome itself reaches only 57–63/80 from this host, so 72 is not reachable here by any browser |
 | 102-probe differential oracle vs. real Chrome | **86 identical / 16 expected / 1 divergent** (2026-12-07, Chrome 158.0.8127.107). Both sides pinned to a 1600×900 window. Identity probes (`ua`, `uadFull`, `deviceMemory`) and the height frame now equal stock; the single remaining divergence is `innerW` (1598 vs 1600), where BladeBro's two instruments contradict each other — `vectors.html` requires `outerWidth != innerWidth`, the oracle's WM-less baseline has them equal |
 | 107-check local audit | **107/107** on BladeBro v4.9.1 (re-run 2026-12-07 on 1.3.0); the same suite scores real Chrome on this host 92/100 (it pins a different GPU profile) |
 | bot.sannysoft.com | **56/57** rows pass. The one failure is `Broken Image Dimensions = 0x0`, present in every recorded run including real Chrome's baseline |
