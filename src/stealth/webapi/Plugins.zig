@@ -3,7 +3,7 @@
 // inventory. Stock lightpanda reports an empty PluginArray (length 0) —
 // bot.sannysoft flags it red and creepjs blocks the whole plugins block.
 //
-// Reference data (Chrome 157, this machine, captures/reference-tier1-shapes.json):
+// Reference data (Chrome 157, captures/reference-tier1-shapes.json):
 //   5 plugins — PDF Viewer, Chrome PDF Viewer, Chromium PDF Viewer,
 //   Microsoft Edge PDF Viewer, WebKit built-in PDF — each filename
 //   "internal-pdf-viewer", description "Portable Document Format",

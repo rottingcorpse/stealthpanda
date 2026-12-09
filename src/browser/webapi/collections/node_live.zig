@@ -505,7 +505,7 @@ test "WebApi: NodeLive" {
 // which no assertion on the returned elements can tell apart. So scan two
 // collections a factor of TIMES apart and compare: linear work grows by TIMES,
 // quadratic by TIMES squared. Comparing two back-to-back measurements on the
-// same machine keeps this out of reach of how fast that machine is.
+// same environment keeps this out of reach of how fast that environment is.
 test "NodeLive: indexed reads stay linear" {
     const frame = try testing.createFrame();
     defer testing.test_session.closeAllPages();

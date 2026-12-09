@@ -197,8 +197,8 @@ fn getCookieEnabled(_: *const Navigator) bool {
     return true;
 }
 
-// STEALTHPANDA: host truth (the reference Chrome on this machine reports
-// 12 cores / 16 GB — oracle keys hc/dm must match). Stood-down (internal
+// STEALTHPANDA: reference truth (the reference Chrome reports 12 cores /
+// 16 GB — oracle keys hc/dm must match). Stood-down (internal
 // test) builds report the stock constants (4 cores / 8 GB).
 pub fn getHardwareConcurrency(_: *const Navigator) u32 {
     if (!stealth_identity.enabled) return 4;
@@ -206,9 +206,9 @@ pub fn getHardwareConcurrency(_: *const Navigator) u32 {
 }
 
 pub fn getDeviceMemory(_: *const Navigator) f64 {
-    // Chrome quantizes deviceMemory; the tier on this host is 32 (32 GiB
-    // installed, measured: Chrome 158.0.8127.107 reports 32 on the same
-    // machine — the previous 16 was a stale reading).
+    // Chrome quantizes deviceMemory; the desktop tier is 32 (32 GiB
+    // installed, measured: Chrome 158.0.8127.107 reports 32 — the previous
+    // 16 was a stale reading).
     // Stood-down (internal test) builds report the stock default of 8.
     return if (stealth_identity.enabled) 32.0 else 8.0;
 }

@@ -62,10 +62,10 @@ def main():
         cond = not new_div
         ok &= cond
         print(f"  {grn if cond else red}{'PASS' if cond else 'FAIL'}{off} oracle: no new divergent probe vs stock ({d['label']}): {new_div or 'none new'}")
-    # This host's stock baseline differs from the fork's pinned identity and
+    # The reference stock baseline differs from the fork's pinned identity and
     # geometry by construction: Chrome 158 vs the claimed 157, BladeBro's
     # default 1600x900 stock window vs the pinned 1920x1080 framed window,
-    # and this machine's RAM for deviceMemory. Any other divergent probe is
+    # and the environment's RAM for deviceMemory. Any other divergent probe is
     # a real one.
     BASELINE = {'ua', 'uadFull', 'innerW', 'innerH', 'outerH', 'docClientH', 'visualH', 'dm'}
     for sub, d, _, _, div in results:

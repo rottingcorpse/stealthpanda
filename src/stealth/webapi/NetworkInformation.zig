@@ -3,7 +3,7 @@
 // bladebro's battery probes `navigator.connection.effectiveType` and
 // vectors.html checks the connection-api.
 //
-// Reference values (Chrome 158, this machine): effectiveType "4g",
+// Reference values (Chrome 158): effectiveType "4g",
 // rtt 100, downlink 1.55, saveData false; proto keys constructor/downlink/
 // effectiveType/onchange/rtt/saveData.
 //

@@ -23,7 +23,7 @@
 #   2. selfcheck  BladeBro `audit` boot self-check rows
 #   3. stamp      canvas/audio/screen/ua/gl stability; audio bit-exact vs Chrome
 #   4. shape      window interface inventory vs Chrome (must not grow the gap)
-#   5. oracle     differential oracle battery vs the SAME host's stock Chrome
+#   5. oracle     differential oracle battery vs the SAME environment's stock Chrome
 #   6. gl         WebGL prototype constants + fresh-context getParameter
 #   7. tls        ClientHello shape vs the reference capture
 #   8. sannysoft  public detector, row diff
@@ -151,7 +151,7 @@ run node probe.mjs "$L" sp "$B" http://127.0.0.1:8765/vectors.html \
     http://127.0.0.1:8766/blank.html "$WORK/$L.json" "$P"
 run python3 verify-release.py baseline/pre.json "$WORK/$L.json" baseline/chrome.json
 
-# 5: differential oracle against this host's stock Chrome.
+# 5: differential oracle against the reference stock Chrome.
 run node oracle.mjs "$L" sp "$B" https://example.com "$WORK/oracle-$L.json" $((P + 1))
 run python3 oracle-release.py baseline/oracle-stock.json baseline/oracle-pre.json "$WORK/oracle-$L.json"
 

@@ -23,8 +23,8 @@ pub const SpeechSynthesis = struct {
     _pad: bool = false,
 
     fn getVoices(_: *const SpeechSynthesis) []*SpeechSynthesisVoice {
-        // Truthful for this host class: the reference Chrome on the same
-        // machine also returns zero voices.
+        // Truthful for a GPU-less desktop class: the reference Chrome also
+        // returns zero voices.
         return &.{};
     }
 
@@ -45,7 +45,7 @@ pub const SpeechSynthesis = struct {
     }
 
     fn speak(_: *SpeechSynthesis, utterance: js.Value) void {
-        // No speech backend on this host; the utterance is accepted and
+        // No speech backend in this environment; the utterance is accepted and
         // silently dropped (a voiceless desktop fires no audible difference).
         _ = utterance;
     }

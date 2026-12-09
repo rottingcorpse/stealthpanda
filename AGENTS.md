@@ -41,8 +41,8 @@ make release-gate             # or: ./tools/release-gate.sh zig-out/bin/stealthp
 ```
 
 `tools/release-gate.sh` is the fork's release verification: BladeBro's
-107-check `vectors.html` audit and its differential oracle against this
-host's stock Chrome, the audit boot self-check and consistency stamp, the
+107-check `vectors.html` audit and its differential oracle against the
+reference stock Chrome, the audit boot self-check and consistency stamp, the
 window interface inventory, WebGL prototype constants and fresh-context
 answers, the TLS ClientHello shape, and bot.sannysoft.com. It needs a
 BladeBro v4.9.1 checkout (`$BLADEBRO_DIR`), a local Chrome and Xvfb; it is

@@ -1,7 +1,7 @@
 // STEALTHPANDA: src/stealth/webapi/GpuAndRTC.zig
 // navigator.gpu (WebGPU) presence + RTCPeerConnection (WebRTC fail-closed).
 //
-// Reference behavior (Chrome, this machine — a GPU-less host; shape
+// Reference behavior (Chrome in a GPU-less environment; shape
 // re-checked against 158.0.8127.107):
 //   - navigator.gpu exists; gpu.requestAdapter() resolves null (no adapter)
 //   - RTCPeerConnection is a function; ICE gathering yields nothing
@@ -28,7 +28,7 @@ pub const GPU = struct {
     _pad: bool = false,
 
     fn requestAdapter(_: *const GPU, _: ?js.Value, exec: *const Execution) !js.Promise {
-        // No adapter on this host class: resolves null per spec/Chrome.
+        // No adapter in this environment class: resolves null per spec/Chrome.
         return exec.js.local.?.resolvePromise(null);
     }
 

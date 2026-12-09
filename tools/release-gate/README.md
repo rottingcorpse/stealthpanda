@@ -27,7 +27,7 @@ from sources that are available, so a release is verifiable by anyone.
 | 2 | selfcheck | BladeBro `audit` boot self-check expression | `navigator.webdriver` false, no `cdc_*` leak, plugins present, all hooks native. |
 | 3 | stamp | BladeBro `audit` consistency stamp | Canvas/audio/screen/GL are stable within the build, and audio is bit-identical to Chrome. Identity keys are allowed to move, but only to the reference value. |
 | 4 | shape | Interface inventory walk | The window does not lose interface globals, and the CSS/SVG/HTML/WebGL family gap vs Chrome does not grow. |
-| 5 | oracle | BladeBro `tools/diff_oracle` (real `oracle.py` classify + EXPECTED table) | No probe diverges from this host's stock Chrome outside the documented mask surface. |
+| 5 | oracle | BladeBro `tools/diff_oracle` (real `oracle.py` classify + EXPECTED table) | No probe diverges from the reference stock Chrome outside the documented mask surface. |
 | 6 | gl | WebGL prototype constants and fresh-context `getParameter` | Every constant name/value/order matches Chrome, and no answer that matched Chrome before differs now. |
 | 7 | tls | Local TLS 1.3 echo, ALPN h2+http/1.1 | The ClientHello shape (ciphers, extensions, groups, key shares, sigalgs) has not drifted from the reference capture. |
 | 8 | sannysoft | bot.sannysoft.com row diff | The public detector's result rows are unchanged. |

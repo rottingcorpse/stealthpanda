@@ -11,12 +11,19 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 - **minor** (1.x.0) — new features or widened browser-API surface
 - **major** (x.0.0) — breaking changes
 
+## 1.3.4 — 2026-12-09
+
+- Documentation: bench and instrument conditions are now described by their
+  egress, environment and measurement pairs instead of by the computer that
+  produced them. No release document refers to a specific machine. No
+  browser-behaviour change.
+
 ## 1.3.3 — 2026-12-09
 
 - Documentation: the Stealth Bench re-check row now states the measured facts
-  precisely — the same 12 sites pass stock Chrome in both pairs and fail here
-  in both, and one site goes the other way — instead of implying a fixed
-  per-run total gap. No browser-behaviour change.
+  precisely — the same 12 sites pass stock Chrome in both pairs and fail on
+  StealthPanda in both, and one site goes the other way — instead of
+  implying a fixed per-run total gap. No browser-behaviour change.
 
 ## 1.3.2 — 2026-12-09
 
@@ -34,20 +41,20 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
   navigation fail with `TooManyContexts` — permanently, because the live page
   held the contexts. Root navigations now drain retired pages first, the cap
   is 1024, and the check runs before any allocation. Reproduced on 1.3.1
-  (genius.com, then every navigation failed) and fixed here.
-- Privacy: the release-gate baselines stored the capture host's real IANA
-  timezone. The gate only needs both sides to agree, so the capture layer now
-  writes a `<host-tz>` placeholder (and `tzOffset: 0`) and the committed
+  (genius.com, then every navigation failed) and fixed in 1.3.2.
+- Privacy: the release-gate baselines stored the real IANA timezone of a
+  capture run. The gate only needs both sides to agree, so the capture layer
+  now writes a placeholder for it (and `tzOffset: 0`) and the committed
   baselines were scrubbed to match. Nothing in the repository now names the
-  machine, place or network a capture came from.
+  environment, place or network a capture came from.
 - `tools/stealth-bench.mjs`: the Stealth Bench V1 runner used for the 1.3.1
   check is committed, so the 80-site number can be reproduced. It visits each
   task's site in one persistent session and classifies block vs. pass from
   page signatures plus a content floor.
 - Bench re-check on 1.3.2 (2026-12-09), 80 sites, one persistent profile,
-  `tools/stealth-bench.mjs`: **47/80 and 48/80** on this host's non-US
+  `tools/stealth-bench.mjs`: **47/80 and 48/80** on a non-US
   residential egress, against **57/80 and 61/80 for stock Chrome 158**
-  measured in the same two pairs on the same host, IP, runner and classifier.
+  measured in the same two pairs with the same egress, runner and classifier.
   The runner is visit-only (navigate, wait up to 30s for the best render) and
   counts a page as blocked on an anti-bot wall signature or when nothing
   rendered; it is stricter than an agent that clicks and scrolls. Run-to-run
@@ -57,9 +64,9 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
   every later navigation failed. The 1.3.0 figure of 44/80 came from the same
   broken runner and has the same defect. The 2026-11-10 figure of 72/80 was
   measured through a US residential proxy with an agent-driven runner and a
-  different judge; stock Chrome itself reaches only 57–63/80 from this host,
-  so 72 is not reachable here by any browser, and the controlled comparison
-  above is the one to hold this build to.
+  different judge; stock Chrome itself reaches only 57–63/80 on that egress,
+  so 72 is not reachable in that environment by any browser, and the
+  controlled comparison above is the one to hold this build to.
 - Sites stock Chrome passes in both runs and this build does not (12):
   anntaylor.com, boots.com, davidjones.com, doordash.com, expedia.com (429),
   macys.com, mckinsey.com, ralphlauren.com, smythstoys.com, temu.com (400),
@@ -87,8 +94,8 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
   `document_fonts_size` test asserts.
 - Investigated the two protected sites that deny 1.3.0 (Zillow via
   PerimeterX, DoorDash via Cloudflare) and measured the network-level cause
-  rather than guessing. Against Chrome 158.0.8127.107 on the same host and
-  IP, **real Chrome is never challenged at all** (three runs, zero challenge
+  rather than guessing. Against Chrome 158.0.8127.107 on the same egress,
+  **real Chrome is never challenged at all** (three runs, zero challenge
   requests), while the fork is. The remaining measured deltas are:
   - HTTP/2 SETTINGS: stock sends curl's defaults
     (`MAX_CONCURRENT_STREAMS=100, INITIAL_WINDOW_SIZE=65536, ENABLE_PUSH=0`);
@@ -101,8 +108,9 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
   - Neither closing the HTTP/2 gap nor enabling ECH GREASE opens the sites:
     Zillow's challenge then fails at `client.px-cloud.net` with
     `SslConnectError`, and DoorDash's needs
-    `brunhild.challenges.cloudflare.com`, which is IPv6-only while this host
-    has no global IPv6 address (measured: `curl -6` fails, `-4` returns 200).
+    `brunhild.challenges.cloudflare.com`, which is IPv6-only while the test
+    environment has no global IPv6 address (measured: `curl -6` fails, `-4`
+    returns 200).
   - This is recorded, not fixed. The patch sets remain optional and opt-in,
     and 1.3.1 ships the stock build.
 - The gate ran again on 1.3.1 and passes.
@@ -167,9 +175,9 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
   value contradicted `navigator.userAgent` on the same object — a pairing no
   real browser produces, and one the release gate surfaced. A unit test pins
   the relationship so a future milestone bump cannot desync it.
-- `navigator.deviceMemory` now reports this machine's real tier (32) instead
+- `navigator.deviceMemory` now reports a 32 GB desktop tier instead
   of a stale 16. BladeBro's oracle flagged it as `dm` (stock 32, subject 16).
-- Verified after the change, against the same host's
+- Verified after the change, against
   `Chrome 158.0.8127.107`: `/json/version` and `Browser.getVersion` are
   byte-identical to the reference's; navigation, XHR and image `Accept` and
   `Sec-Ch-Ua` headers are byte-identical; `navigator.userAgentData.brands`,
@@ -298,7 +306,7 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 
 - `version --check` no longer phones home: the upstream update endpoint
   (telemetry.lightpanda.io) is never contacted and no version information
-  leaves the machine; the command prints that update checks are disabled.
+  leaves the device; the command prints that update checks are disabled.
   The flag itself stays so existing invocations keep working. Privacy
   hardening; opt-in telemetry remains a separate, off-by-default system.
 

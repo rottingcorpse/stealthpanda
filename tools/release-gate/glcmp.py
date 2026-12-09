@@ -19,7 +19,7 @@ red, grn, yel, off = '\033[31m', '\033[32m', '\033[33m', '\033[0m'
 ok = True
 # keys whose *value* is the claimed GPU / pinned profile rather than a shape fact
 IDENTITY = {'unmasked_after', 'vendor_after'}
-# keys where this host's stock Chrome answers with another GPU's numbers
+# keys where the reference stock Chrome answers with another GPU's numbers
 IDENTITY_SUB = {'maxTex', 'maxCube', 'maxRB', 'samples', 'sampleBuffers', 'maxSamples', 'maxFragUni', 'gl2only', 'viewport', 'point', 'line'}
 # pre-existing gaps disclosed in SUPPORT-MATRIX.md: [unchanged pre->new] is the gate
 GAP_SUB = {'errors', 'extInfo', 'state', 'maxCombined', 'maxVertexAttribs', 'maxVertUni', 'maxVary'}

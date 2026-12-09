@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Differential-oracle gate for a RELEASE (milestone bump), not an merge.
 
-BladeBro's `oracle.py` classifies every probe against this host's stock Chrome
+BladeBro's `oracle.py` classifies every probe against the reference stock Chrome
 using its documented EXPECTED table. `oraclecmp.py` is written for an upstream
 merge, where nothing may change and the claimed identity is a permanent
 baseline divergence. A version bump is the opposite: the identity is supposed
@@ -10,7 +10,7 @@ to move to the new milestone.
 This gate therefore requires:
 
   * every divergent probe is in ALLOWED_DIVERGENT (things no claimed identity
-    can fix: the host's screen/window geometry, and the host's RAM if the
+    can fix: the environment's screen/window geometry, and its RAM if the
     claim picks a different tier);
   * the identity keys that the release claims to have fixed (ua, uadFull, dm)
     are no longer divergent — they now equal stock;

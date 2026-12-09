@@ -32,8 +32,8 @@ browser claims to be and what it answers:
 - **measured parity with real Chrome**: the 102-probe differential oracle
   reports **zero divergent probes** at the pinned 1600×900 window
   (86 identical / 16 expected, 2026-12-07); the audit suite scores 107/107 on
-  BladeBro v4.9.1 (re-run 2026-12-07 on 1.3.0) where real Chrome on the same
-  host scores 92/100; the window exposes 259 of Chrome's 260
+  BladeBro v4.9.1 (re-run 2026-12-07 on 1.3.0) where real Chrome scores
+  92/100; the window exposes 259 of Chrome's 260
   `SVG*`/`HTML*`/`CSS*`/`WebGL*` globals (`HTMLFencedFrameElement` is the
   one known gap)
 - **cost-neutral**: the layer adds classes to the V8 snapshot and a
@@ -89,11 +89,11 @@ Those numbers need that infrastructure to reproduce. On a different,
 non-US residential egress, measured with `tools/stealth-bench.mjs` (visit
 only, one persistent session, same classifier on both sides), 1.3.2 scores
 **47/80 and 48/80** while **stock Chrome 158 scores 57/80 and 61/80** in the
-same two pairs on the same host, IP, runner and classifier. The consistent
-gap is 12 sites; Chrome itself cannot reach 72 here, so the absolute figure
-is a property of the exit IP, not of the browser. The per-vendor and
-per-site tables below are the 2026-11-10 US-proxy run and are kept as a
-record of those conditions.
+same two pairs with the same egress, runner and classifier. The consistent
+gap is 12 sites; Chrome itself cannot reach 72 in that environment, so the
+absolute figure is a property of the exit IP, not of the browser. The
+per-vendor and per-site tables below are the 2026-11-10 US-proxy run and are
+kept as a record of those conditions.
 
 ### Per-vendor
 
@@ -252,7 +252,7 @@ OCSP-stapling requests, and Chrome's signature-algorithm list. ECH
 GREASE additionally requires the optional patch in
 [patches/](../../patches/). Upstream sent a boringssl-default hello.
 
-Measured 2026-12-08 against this host's Chrome 158.0.8127.107: the stock
+Measured 2026-12-08 against Chrome 158.0.8127.107: the stock
 build sends **12** of Chrome's 16 ClientHello extensions (ciphers, groups,
 signature algorithms and ALPN are identical), and 13 with the ECH GREASE
 patch. `001b` (compress_certificate), `44cd` (delegated_credentials) and
@@ -343,7 +343,7 @@ load. StealthPanda disables it by default
 (LIGHTPANDA_ENABLE_TELEMETRY=1 opts back in).
 
 ### Performance
-Measured against a pristine build of the fork point (same machine,
+Measured against a pristine build of the fork point (same environment,
 same driver, median-of-N): startup +0.3%, navigation −0.2%, JS kernel
 −6.5%, DOM build −1.8%, RSS +0.1% — no measurable cost.
 
