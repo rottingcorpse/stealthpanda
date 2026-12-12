@@ -11,6 +11,15 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 - **minor** (1.x.0) — new features or widened browser-API surface
 - **major** (x.0.0) — breaking changes
 
+## 1.4.1 — 2026-12-12
+- Docs-only. Recorded the 1.4.0 BladeBro bench result in the README and the
+  SUPPORT-MATRIX: **62/80** on 2026-12-12 US residential (Evomi sticky session,
+  browser timezone aligned to the exit), within run-to-run variance of the
+  63–64/80 band. A paired 1.3.7 control on the same egress scored 64/80, and
+  re-testing every site that flipped between the two runs passed clean on
+  1.4.0 — the ~2-site gap is intermittent anti-bot variance, not a regression.
+  No code change; the release gate is unaffected.
+
 ## 1.4.0 — 2026-12-12
 - Merged upstream lightpanda `main` through 7fb792dac (243 commits since
   1.3.7's base): CSS `column-rule-width`/length-validity fixes, `white-space:
