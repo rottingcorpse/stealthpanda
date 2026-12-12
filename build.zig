@@ -823,24 +823,28 @@ fn buildNghttp2(b: *Build, target: Build.ResolvedTarget, optimize: std.lang.Opti
     return lib;
 }
 
-// STEALTHPANDA: copy the pristine curl tree and apply the HTTP/2 fingerprint
-// patch. The copy is a build-graph output, so Zig caches it and only re-runs
-// when the patch or the dependency changes.
+// STEALTHPANDA: copy the pristine curl tree and apply the fingerprint patches
+// (HTTP/2 SETTINGS + WINDOW_UPDATE, and ALPS in the ClientHello). The copy is
+// a build-graph output, so Zig caches it and only re-runs when a patch or the
+// dependency changes.
 fn patchedCurlSource(b: *Build, dep: *Build.Dependency) std.Build.LazyPath {
     const run = b.addSystemCommand(&.{
         "sh", "-c",
         \\set -eu
-        \\src="$1"; out="$2"; patch_file="$3"
+        \\src="$1"; out="$2"; shift 2
         \\rm -rf "$out"
         \\mkdir -p "$out"
         \\cp -R "$src"/. "$out"/
-        \\patch -p1 -s -d "$out" < "$patch_file"
+        \\for p; do
+        \\  patch -p1 -s -d "$out" < "$p"
+        \\done
         ,
         "sh",
     });
     run.addDirectoryArg(dep.path("."));
     const out = run.addOutputDirectoryArg2("curl-patched", .{});
     run.addFileArg(b.path("patches/curl-8.23.0-chrome-h2-settings.patch"));
+    run.addFileArg(b.path("patches/curl-8.23.0-chrome-alps.patch"));
     return out;
 }
 

@@ -55,7 +55,7 @@ benchmark.
 | WebAudio fingerprint | audio decomposition | ✅ bit-exact |
 | Workers (blob:/data:) | audit (worker alive/UA/tostring) | ✅ execute and answer |
 | Subresource loading (css/img/iframe/worker) | header capture + behavioral | ✅ Chrome-shaped loads and headers |
-| TLS ClientHello (ciphers, curves, GREASE, permutation, sigalgs, SCT/OCSP) | TLS echo instrument | ✅ Chrome-exact for ciphers, groups, sigalgs (incl. ML-DSA `0904-0906`), ALPN (stock build). ⚠️ 14 of Chrome's 16 extensions (15 with the ECH patch); `44cd` absent (`fe0d` too without the patch) — `001b` + `ca34` wired in 1.4.2 |
+| TLS ClientHello (ciphers, curves, GREASE, permutation, sigalgs, SCT/OCSP) | TLS echo instrument | ✅ Chrome-exact for ciphers, groups, sigalgs (incl. ML-DSA `0904-0906`), ALPN (stock build). ⚠️ 15 of Chrome's 16 extensions (16 with the ECH patch); `fe0d` absent (ECH GREASE, tier 3) — `001b` + `ca34` wired in 1.4.2, `44cd` (ALPS) wired in 1.4.3 |
 | TLS ECH GREASE | TLS echo | ✅ with patches/ (boringssl); ❌ absent in stock build. ⚠️ enabling it breaks the handshake to `client.px-cloud.net` (`SslConnectError`), measured 2026-12-08 |
 | HTTP/2 SETTINGS + WINDOW_UPDATE | H2 echo | ✅ with patches/ (curl) — byte-identical to Chrome 158; ❌ stock build sends curl defaults (`MAX_CONCURRENT_STREAMS=100`, `INITIAL_WINDOW_SIZE=65536`) |
 | Protected-site admission (PerimeterX, Cloudflare) | real-site probes, 2026-12-08 | ❌ denied where real Chrome on the same egress is admitted unchallenged. Documented, not fixed: see "Known gaps" and CHANGELOG 1.3.1 |

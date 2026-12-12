@@ -1,0 +1,26 @@
+--- a/lib/vtls/openssl.c
++++ b/lib/vtls/openssl.c
+@@ -3482,6 +3482,23 @@
+     }
+   }
+ 
++#ifdef HAVE_BORINGSSL_LIKE
++  /* STEALTHPANDA: Chrome advertises ALPS (application_settings, extension
++   * 0x44cd) for "h2" with an empty settings value, using the new codepoint.
++   * These are SSL-level boringssl calls and curl owns the SSL object, so wire
++   * them here, after ALPN is set (boringssl only offers ALPS when an ALPN
++   * list is present and TLS 1.3 is available). Failure is non-fatal: without
++   * it the extension is simply not advertised. */
++  {
++    SSL_set_alps_use_new_codepoint(octx->ssl, 1);
++    if(SSL_add_application_settings(octx->ssl,
++                                    (const uint8_t *)"h2", 2,
++                                    NULL, 0) != 1) {
++      infof(data, "ALPS: SSL_add_application_settings failed");
++    }
++  }
++#endif /* HAVE_BORINGSSL_LIKE */
++
+   return CURLE_OK;
+ }
+ 

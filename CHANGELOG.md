@@ -11,6 +11,27 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 - **minor** (1.x.0) — new features or widened browser-API surface
 - **major** (x.0.0) — breaking changes
 
+## 1.4.3 — 2026-12-12
+- ClientHello wire surface, tier 2 of the netweir gap analysis: the ALPS
+  extension (`44cd`, `TLSEXT_TYPE_application_settings`) now advertised for
+  `h2` with an empty settings value and the new codepoint — the same value
+  Chrome sends. BoringSSL exposes ALPS only at the SSL level
+  (`SSL_add_application_settings` / `SSL_set_alps_use_new_codepoint`), and
+  curl owns the SSL object, so this lands as a second build-time curl patch,
+  `patches/curl-8.23.0-chrome-alps.patch`, wired into
+  `ossl_init_session_and_alpns` right after ALPN is set (boringssl offers ALPS
+  only when an ALPN list is present and TLS 1.3 is available; failure is
+  non-fatal). Guarded by `HAVE_BORINGSSL_LIKE`, which curl derives from
+  boringssl's `OPENSSL_IS_BORINGSSL`. `patchedCurlSource` now applies both
+  fingerprint patches.
+- Verification: `44cd` appears in the ClientHello with the handshake still
+  completing; the raw extension payload is byte-for-byte Chrome's
+  (`00 03 02 68 32`). The Chrome-facing TLS deficit drops from
+  `['44cd','fe0d']` to `['fe0d']` (ECH GREASE, tier 3) with nothing
+  advertised that Chrome doesn't. Full suite 2757/2757. `baseline/tls-pre.jsonl`
+  re-recorded from this build — the second intentional hello shape change
+  after 1.4.2, so the pre->post guard regresses against the new shape.
+
 ## 1.4.2 — 2026-12-12
 - ClientHello wire surface, tier 1 of the netweir gap analysis (see
   `docs/stealthpanda/NETWEIR-GAP-ANALYSIS.md`): three deltas between the

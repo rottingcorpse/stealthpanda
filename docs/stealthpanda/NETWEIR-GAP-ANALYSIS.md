@@ -189,18 +189,20 @@ ClientHello and the Chrome 158 reference.
 
 ## Wiring plan (what to port, and where it lands)
 
-> **Status 2026-12-12: Tier 1 is WIRED and VERIFIED** (uncommitted).
-> `src/stealth/tls_hooks.zig` (new) + the `CURLOPT_SSL_CTX_FUNCTION` hook
-> in `src/network/http.zig` + extern declarations in `src/sys/libcrypto.zig`.
-> Gate TLS diff after the change (`tlscap-run.sh` vs `baseline/tls-chrome.jsonl`):
-> `chrome has, post lacks: ['44cd','fe0d']` (was `['001b','44cd','ca34','fe0d']`),
-> `post has, chrome lacks: []`, `sig_algs identical: True`
-> (`0904 0905 0906 0403 0804 0401 0503 0805 0501 0806 0601`), ciphers/
-> versions/groups/grease unchanged-identical. Raw payload check: `001b` =
-> `02 00 02` and the `ca34` body are byte-for-byte the Chrome 159 capture.
-> Unit tests: trust-anchor wire-format pin + brotli decompress round-trip
-> (pass); full suite 2757/2757 (pass). Remaining: Tier 2 (ALPS `44cd`) and
-> Tier 3 (ECH GREASE `fe0d`) below.
+> **Status 2026-12-12: Tier 1 + Tier 2 are WIRED and VERIFIED.**
+> Tier 1 (1.4.2): `src/stealth/tls_hooks.zig` (new) + the
+> `CURLOPT_SSL_CTX_FUNCTION` hook in `src/network/http.zig` + extern
+> declarations in `src/sys/libcrypto.zig` — ML-DSA sigalgs, `001b`
+> compress_certificate, `ca34` trust_anchors. Tier 2 (1.4.3):
+> `patches/curl-8.23.0-chrome-alps.patch` wired into
+> `ossl_init_session_and_alpns` — ALPS `44cd` for `h2` (empty settings,
+> new codepoint). Gate TLS diff after the change (`tlscap-run.sh` vs
+> `baseline/tls-chrome.jsonl`): `chrome has, post lacks: ['fe0d']` (was
+> `['001b','44cd','ca34','fe0d']`), `post has, chrome lacks: []`,
+> `sig_algs identical: True`. Raw payload check: `001b` = `02 00 02`, the
+> `ca34` body, and the `44cd` body = `00 03 02 68 32` are byte-for-byte the
+> Chrome captures. Full suite 2757/2757 (pass). Remaining: Tier 3 (ECH
+> GREASE `fe0d`) below.
 
 Checked against the vendored BoringSSL itself — `google/boringssl @
 7c1efd8d` (the `.ssl` dep in `build.zig.zon`), unpacked at
