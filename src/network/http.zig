@@ -620,10 +620,18 @@ pub const Connection = struct {
                     // Chrome sends the (empty) session_ticket extension:
                     // curl disables tickets per-connection; clear it.
                     crypto.SSL_CTX_clear_options(ssl_ctx, 0x4000); // SSL_OP_NO_TICKET
+                    // Chrome 158 leads with the ML-DSA schemes (0904-0906),
+                    // then the classic set. boringssl knows mldsa44/65/87 by
+                    // name (kSignatureAlgorithmNames, ssl_privkey.cc) — the
+                    // same names netweir's chrome-158 profile uses.
                     _ = crypto.SSL_CTX_set1_sigalgs_list(
                         ssl_ctx,
-                        "ECDSA+SHA256:RSA-PSS+SHA256:RSA+SHA256:ECDSA+SHA384:RSA-PSS+SHA384:RSA+SHA384:RSA-PSS+SHA512:RSA+SHA512",
+                        "mldsa44:mldsa65:mldsa87:ECDSA+SHA256:RSA-PSS+SHA256:RSA+SHA256:ECDSA+SHA384:RSA-PSS+SHA384:RSA+SHA384:RSA-PSS+SHA512:RSA+SHA512",
                     );
+                    // STEALTHPANDA (F1 follow-up): compress_certificate
+                    // (001b, brotli) + trust_anchors (ca34) via boringssl's
+                    // public API — see src/stealth/tls_hooks.zig.
+                    @import("../stealth/tls_hooks.zig").applySslCtxHooks(ssl_ctx);
 
                     return libcurl.CURLE.OK;
                 }

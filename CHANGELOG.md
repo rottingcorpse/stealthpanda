@@ -11,6 +11,35 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 - **minor** (1.x.0) — new features or widened browser-API surface
 - **major** (x.0.0) — breaking changes
 
+## 1.4.2 — 2026-12-12
+- ClientHello wire surface, tier 1 of the netweir gap analysis (see
+  `docs/stealthpanda/NETWEIR-GAP-ANALYSIS.md`): three deltas between the
+  stock hello and the Chrome 158 reference closed through boringssl's
+  public API only — no patch, no new dependency.
+  - ML-DSA signature schemes `0904/0905/0906` now lead the sigalgs list
+    (boringssl knows `mldsa44/65/87` by name), making `sig_algs`
+    identical to the reference for the first time.
+  - `001b` compress_certificate advertised (brotli, IANA alg 2 — the same
+    single-algorithm set Chrome sends, payload `02 00 02` verified
+    byte-for-byte). Registered decompress-only: we never send client
+    certificates, and a non-NULL decompress hook is all
+    `cert_compression_add_clienthello` needs. New module
+    `src/stealth/tls_hooks.zig` carries the hook (brotli streaming
+    decoder, exact-length verified) and its tests.
+  - `ca34` trust_anchors: Chrome's fixed 28-anchor list (184-byte wire
+    body, byte-for-byte identical to netweir's chrome-158 profile capture
+    and to a recording from local Chrome 159), sent via
+    `SSL_CTX_set1_requested_trust_anchors`. Does not affect certificate
+    verification.
+- Release gate: the Chrome-facing TLS deficit drops from
+  `['001b','44cd','ca34','fe0d']` to `['44cd','fe0d']` (ALPS and ECH
+  GREASE remain — tiers 2/3 of the analysis), with nothing advertised
+  that Chrome doesn't. `baseline/tls-pre.jsonl` re-recorded from this
+  build: the first *intentional* hello shape change since 1.3.0, so the
+  pre→post regression guard now regresses against the new shape. The
+  full BladeBro bench passes 8/8 on this binary (vectors 107/107,
+  sannysoft 56/56 rows).
+
 ## 1.4.1 — 2026-12-12
 - Docs-only. Recorded the 1.4.0 BladeBro bench result in the README and the
   SUPPORT-MATRIX: **62/80** on 2026-12-12 US residential (Evomi sticky session,

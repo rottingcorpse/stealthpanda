@@ -5,10 +5,10 @@
 // Stock lightpanda (libcurl+boringssl defaults) JA3
 // `eb34dc6f0fb76e072758b1585876e2de` vs Chrome `a761b497…`: 17 vs 15
 // ciphers, wrong order, no GREASE. curl can control the cipher list,
-// TLS1.3 suites and curves — extension ORDER/PRESENCE (padding, ECH,
-// session_ticket, compress_certificate, record_size_limit) lives inside
-// boringssl's handshake_client and needs the local boringssl patch
-// (see HOWTO-AGENTIC.md §4).
+// TLS1.3 suites and curves. compress_certificate (001b) and trust_anchors
+// (ca34) now ride boringssl's public API via src/stealth/tls_hooks.zig;
+// what still needs the local boringssl patch (see HOWTO-AGENTIC.md §4) is
+// extension ORDER/PRESENCE for padding, ECH GREASE and record_size_limit.
 //
 // Cipher/curve sets derive from the reference capture
 // (profiles/chrome-157.json network[0].client_hello):
