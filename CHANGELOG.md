@@ -11,6 +11,58 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 - **minor** (1.x.0) — new features or widened browser-API surface
 - **major** (x.0.0) — breaking changes
 
+## 1.4.4 — 2026-12-12
+- ClientHello wire surface, tier 3 of the netweir gap analysis: ships the
+  ECH GREASE (`fe0d`) machinery — the in-graph boringssl patch and the
+  `-Dech_grease` toggle — but keeps it **off by default**. The encoding is
+  Chrome-exact; enabling it is opt-in until real ECH client handling lands
+  (rationale below).
+  - The CTX-level ECH GREASE patch (`SSL_CTX_set_ech_grease_enabled`) now
+    applies in-graph: the fork vendors lightpanda's `boringssl-zig` wrapper
+    (`patches/boringssl-zig/` — upstream 5b5ad66f plus a cached
+    copy+patch step mirroring `patchedCurlSource`), so a stock `make build`
+    links the patched boringssl. `-Dech_grease` (default **false**) decides
+    only whether the CTX hook turns the extension on. The manual `.path` flow
+    and `patches/boringssl-zig-ech-grease.patch` are gone.
+  - Measured, not assumed: Chrome 158's `fe0d` was captured against a local
+    TLS echo (8 hellos) and compared with ours (6). The stock encoding is
+    already identical — framing (outer marker, KDF `0001` HKDF-SHA256,
+    AEAD `0001` AES-128-GCM), random 1-byte config id, payload length
+    uniform over {144,176,208,240}, canonical X25519 `enc` (bit 255 clear,
+    as RFC 9849 §6.2 asks), uniformly random payload. Extension *order*
+    matches too: both sides randomly permute the same 16 extensions.
+    netweir's btls `0013` policy callback (random AEAD, NSS-style length,
+    `random_enc`) matches *Firefox/NSS*, not Chrome — its `random_enc` would
+    move away from the reference — so no policy port was made.
+  - **Why off by default:** advertising ECH GREASE without the ECH handling a
+    real browser provides is a net negative. Measured 2026-12-12: with fe0d
+    on, producthunt and glassdoor take a Cloudflare JS challenge on two
+    independent egresses (Evomi US residential, and a second US IP), while the
+    same build with fe0d off passes both — and real Chrome 159, which sends
+    fe0d, passes both as well. Only strict-security CF sites are affected
+    (pexels, stackexchange, genius pass with fe0d on). The ClientHello is
+    otherwise byte-identical to Chrome's, so the trigger is the fe0d ×
+    StealthPanda combination, not the encoding. Re-enable (`-Dech_grease=true`)
+    once real ECH client handling lands.
+  - The `client.px-cloud.net` `SslConnectError` measured with the opt-in
+    patch in 1.3.1 does not reproduce with the same patch: direct fetches
+    to px-cloud, Zillow and Fastly complete the handshake with the
+    extension on (2026-12-12) — transient, not an encoding defect.
+- Fix: `--help`, `help`, `<cmd> --help` and `completion <shell>` no longer
+  SEGV in release builds. The proxy-without-timezone warning added in 1.3.6
+  calls `Config.httpProxy()` for every mode, and its `else => unreachable`
+  compiled to a jump table that read out of bounds for the `.help` and
+  `.completion` tags; it now answers null for every non-HTTP mode.
+  Regression test: "parseArgs help and completion modes answer httpProxy
+  with null".
+  - Full suite 2757/2757; release gate 8/8; `baseline/tls-pre.jsonl`
+    re-recorded from this build — the third intentional hello shape change
+    (after 1.4.2, 1.4.3), so the pre→post guard regresses against the new
+    shape. The gate's TLS comparator also learned the new shape: the ECH
+    GREASE payload length is drawn per hello from {144,176,208,240}, so
+    `tlscap.py` records it and `tlscmp.py` normalizes it out of `ext_len`
+    before the pre→post identity check.
+
 ## 1.4.3 — 2026-12-12
 - ClientHello wire surface, tier 2 of the netweir gap analysis: the ALPS
   extension (`44cd`, `TLSEXT_TYPE_application_settings`) now advertised for

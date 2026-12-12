@@ -1,0 +1,17 @@
+.{
+    .name = .boringssl,
+    .version = "0.1.0",
+    .fingerprint = 0x5f0947d2595ed256,
+    .minimum_zig_version = "0.16.0",
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "ech-grease.patch",
+    },
+    .dependencies = .{
+        .ssl = .{
+            .url = "git+https://github.com/google/boringssl#7c1efd8d6ffb36a57feba44e8c73cf674801f3cb",
+            .hash = "N-V-__8AAEhRag6gHL85MNqOxGFtJs5Lu9fK22BDYLMwOJs6",
+        },
+    },
+}

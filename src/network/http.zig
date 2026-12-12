@@ -608,12 +608,11 @@ pub const Connection = struct {
                     crypto.SSL_CTX_enable_signed_cert_timestamps(ssl_ctx);
                     crypto.SSL_CTX_enable_ocsp_stapling(ssl_ctx);
                     // STEALTHPANDA (F1, optional): ECH GREASE extension in the
-                    // ClientHello, exactly as Chrome sends it. Requires a
-                    // boringssl built with the ECH GREASE patch (see
-                    // patches/README.md) wired via the .path override in
-                    // build.zig.zon, and -Dech_grease=true. Stock builds
-                    // (pristine boringssl) must skip it: the symbol only
-                    // exists in the patched library.
+                    // ClientHello, exactly as Chrome sends it. The boringssl
+                    // dep (patches/boringssl-zig/) applies ech-grease.patch
+                    // in-graph, so the symbol always exists; -Dech_grease
+                    // (default off until ECH client handling lands; see
+                    // build.zig) decides whether the hook turns it on.
                     if (build_config.ech_grease) {
                         crypto.SSL_CTX_set_ech_grease_enabled(ssl_ctx, 1);
                     }

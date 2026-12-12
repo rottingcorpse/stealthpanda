@@ -763,8 +763,12 @@ pub fn v8MaglevInvocationCount(self: *const Config) u16 {
 pub fn httpProxy(self: *const Config) ?[:0]const u8 {
     return switch (self.mode) {
         inline .serve, .fetch, .mcp, .agent => |*opts| opts.http_proxy,
-        .version => null,
-        else => unreachable,
+        // `run` is normalized to `.agent` before a Config exists; help,
+        // version and completion have no HTTP surface, so no proxy applies.
+        // (An `unreachable` here used to SEGV `--help`/`completion` in
+        // release builds: the mode switch compiled to a jump table whose
+        // dispatch read out of bounds for those tags.)
+        else => null,
     };
 }
 
@@ -1588,6 +1592,40 @@ test "Config: parseArgs refuses a mozilla user-agent" {
     const argv = [_][*:0]const u8{ "lightpanda", "fetch", "--user-agent", "mozilla/1.0" };
     const proc_args: std.process.Args = .{ .vector = &argv };
     try std.testing.expectError(error.InvalidArgument, parseArgs(std.testing.allocator, proc_args));
+}
+
+test "Config: parseArgs help and completion modes answer httpProxy with null" {
+    // Regression: `--help` and `completion` reached the proxy-without-
+    // timezone warning in parseArgs, and httpProxy()'s `else => unreachable`
+    // turned that into a release-build SEGV (out-of-bounds jump table).
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+
+    {
+        const argv = [_][*:0]const u8{ "lightpanda", "--help" };
+        const proc_args: std.process.Args = .{ .vector = &argv };
+        const config = try parseArgs(arena.allocator(), proc_args);
+        try std.testing.expect(config.httpProxy() == null);
+        try std.testing.expect(config.timezone() == null);
+    }
+    {
+        const argv = [_][*:0]const u8{ "lightpanda", "help" };
+        const proc_args: std.process.Args = .{ .vector = &argv };
+        const config = try parseArgs(arena.allocator(), proc_args);
+        try std.testing.expect(config.httpProxy() == null);
+    }
+    {
+        const argv = [_][*:0]const u8{ "lightpanda", "fetch", "--help" };
+        const proc_args: std.process.Args = .{ .vector = &argv };
+        const config = try parseArgs(arena.allocator(), proc_args);
+        try std.testing.expect(config.httpProxy() == null);
+    }
+    {
+        const argv = [_][*:0]const u8{ "lightpanda", "completion", "bash" };
+        const proc_args: std.process.Args = .{ .vector = &argv };
+        const config = try parseArgs(arena.allocator(), proc_args);
+        try std.testing.expect(config.httpProxy() == null);
+    }
 }
 
 test "Config: parseArgs --v8-maglev-invocation-count" {

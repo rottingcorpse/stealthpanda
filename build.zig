@@ -92,10 +92,21 @@ pub fn build(b: *Build) !void {
     const prebuilt_v8_path = prebuilt_v8_path_option orelse if (enable_tsan or enable_asan) null else findPrebuiltV8(b, target, dev_fast);
     const snapshot_path = b.option([]const u8, "snapshot_path", "Path to v8 snapshot");
     const wpt_extensions = b.option(bool, "wpt_extensions", "Extend WebAPI with WPT driver behavior") orelse false;
-    // STEALTHPANDA: ECH GREASE in the TLS ClientHello needs a boringssl built
-    // with the fork's ECH patch (patches/README.md); off by default so stock
-    // builds link against a pristine boringssl.
-    const ech_grease = b.option(bool, "ech_grease", "Enable ECH GREASE in the TLS ClientHello (requires the patched boringssl from patches/README.md)") orelse false;
+    // STEALTHPANDA: ECH GREASE in the TLS ClientHello. The boringssl dep is
+    // the fork's vendored wrapper (patches/boringssl-zig/), which applies
+    // ech-grease.patch in-graph, so the symbol always exists; this option
+    // only decides whether the CTX hook turns the extension on.
+    //
+    // OFF by default (2026-12-12): the encoded fe0d matches Chrome 158's
+    // byte-for-byte, but StealthPanda advertises ECH GREASE without the ECH
+    // handling a real browser provides, and strict Cloudflare admission
+    // detects the mismatch — measured: with fe0d on, producthunt/glassdoor
+    // get a CF JS challenge on two independent egresses while the same client
+    // with fe0d off passes, and real Chrome (which sends fe0d) passes. Only
+    // strict-security CF sites are affected (pexels/stackexchange pass either
+    // way). Re-enable (-Dech_grease=true) once real ECH client handling lands;
+    // see CHANGELOG and docs/stealthpanda/NETWEIR-GAP-ANALYSIS.md.
+    const ech_grease = b.option(bool, "ech_grease", "Enable ECH GREASE in the TLS ClientHello (boringssl is patched in-graph; see patches/README.md)") orelse false;
     const shared_v8 = b.option(bool, "shared_v8", "Link V8 as a shared library") orelse (dev_fast or (prebuilt_v8_path != null and std.mem.endsWith(u8, prebuilt_v8_path.?, ".so")));
     const use_llvm = b.option(bool, "use_llvm", "Use the LLVM backend") orelse !dev_fast;
     // Hot-code layout for the Linux release artifacts, see orderfile/README.md.

@@ -2,7 +2,7 @@
 """Compare captured ClientHello shapes (tlscap.py JSON lines).
 usage: tlscmp.py pre.jsonl post.jsonl [chrome.jsonl]
 Gates (pre -> post): identical normalized shape. Chrome is informational
-(the fork documents an extension deficit: ECH GREASE needs patches/).
+(reference; the fork aims to match all 16 of Chrome's extensions).
 """
 import json, sys
 
@@ -18,6 +18,10 @@ def norm(r):
     n['ext_ids'] = sorted(n['ext_ids'])          # per-connection permutation
     # the GREASE key share's group value is drawn per connection
     n['key_shares'] = [k for k in n.get('key_shares', []) if int(k.split(':')[0], 16) not in GREASE]
+    # the ECH GREASE payload length is drawn per connection from
+    # {144,176,208,240}, so ext_len varies by design; normalize it out
+    if 'ech_payload_len' in n:
+        n['ext_len'] -= n.pop('ech_payload_len')
     return n
 
 red, grn, yel, off = '\033[31m', '\033[32m', '\033[33m', '\033[0m'

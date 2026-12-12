@@ -204,6 +204,32 @@ ClientHello and the Chrome 158 reference.
 > Chrome captures. Full suite 2757/2757 (pass). Remaining: Tier 3 (ECH
 > GREASE `fe0d`) below.
 
+> **Status 2026-12-12 (later): Tier 3 is CLOSED on the wire — but shipped OFF
+> by default.** Measured Chrome 158 `fe0d` against the stock-patched build on
+> a local TLS echo (8 Chrome hellos, 6 ours): the encoding is already
+> identical — framing, KDF `0001`, AEAD `0001` (AES hardware), random
+> config id, payload length uniform over {144,176,208,240}, canonical
+> X25519 `enc`, random payload — and extension order permutes like Chrome's.
+> The `client.px-cloud.net` `SslConnectError` of 1.3.1 does not reproduce with
+> the same patch (direct fetches to px-cloud, Zillow and Fastly complete with
+> the extension on) — transient, not an encoding defect. netweir's `0013`
+> policy callback (random AEAD, NSS-style length, `random_enc`) matches
+> *Firefox/NSS*, not Chrome: Chrome's `enc` is a canonical key, so `random_enc`
+> would move us *away* from the reference. No policy port was needed.
+>
+> **Shipping correction (later same day):** advertising fe0d without the ECH
+> handling a real browser provides is a net negative, so it is **off by
+> default** (`-Dech_grease`, default false; `-Dech_grease=true` opts in).
+> Measured 2026-12-12: with fe0d on, producthunt/glassdoor take a Cloudflare
+> JS challenge on two independent egresses (Evomi US residential and a second
+> US IP) while the same build with fe0d off passes both, and real Chrome 159
+> (which sends fe0d) passes both; only strict-security CF sites are affected
+> (pexels/stackexchange/genius pass either way). The ClientHello is otherwise
+> byte-identical to Chrome's, so the trigger is fe0d × StealthPanda, not the
+> encoding. The CTX toggle patch applies in-graph via the vendored
+> `patches/boringssl-zig/` wrapper (the curl-patch pattern). Re-enable once
+> real ECH client handling lands. See CHANGELOG 1.4.4.
+
 Checked against the vendored BoringSSL itself — `google/boringssl @
 7c1efd8d` (the `.ssl` dep in `build.zig.zon`), unpacked at
 `/tmp/opencode/sp-137/zig-pkg/N-V-__8AAEhRag6gHL85MNqOxGFtJs5Lu9fK22BDYLMwOJs6/`.
@@ -249,6 +275,12 @@ public APIs for every one of them; the wiring goes into the existing
    value: ALPS `h2` (per the profile and the reference ext list).
 
 ### Tier 3 — the hard one; netweir is the reference
+
+> **Superseded 2026-12-12 — kept for the record.** The measurement below
+> (status blockquote above) showed the stock GREASE encoding already matches
+> Chrome 158 and that netweir's policy targets Firefox/NSS, so the
+> policy-callback port described here was not done; the patch ships in-graph
+> with ECH GREASE on by default instead (1.4.4).
 
 5. **ECH GREASE (`fe0d`)** — the mechanism half-exists: stock 7c1efd8d has
    `SSL_set_enable_ech_grease` + `setup_ech_grease`

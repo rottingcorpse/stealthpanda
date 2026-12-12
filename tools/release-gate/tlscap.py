@@ -68,6 +68,13 @@ def parse_client_hello(data):
         out['psk_last'] = exts[-1][0] == 41
     if 0xfe0d in d:  # ECH GREASE
         out['ech_grease'] = True
+        # The payload length is drawn uniformly from {144,176,208,240} per
+        # hello, so ext_len varies by design; record it so the comparator
+        # can normalize it out. Wire: marker(1) kdf(2) aead(2) cid(1, no
+        # length prefix) enc_len(2) enc pay_len(2) payload.
+        b = d[0xfe0d]
+        enc_len = int.from_bytes(b[6:8], 'big')
+        out['ech_payload_len'] = int.from_bytes(b[8 + enc_len: 10 + enc_len], 'big')
     return out
 
 
