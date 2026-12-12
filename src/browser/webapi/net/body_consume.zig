@@ -21,7 +21,7 @@ const lp = @import("lightpanda");
 
 const js = @import("../../js/js.zig");
 
-const Page = @import("../../Page.zig");
+const PageGroup = @import("../../PageGroup.zig");
 const Blob = @import("../Blob.zig");
 const ReadableStream = @import("../streams/ReadableStream.zig");
 const ReadableStreamDefaultReader = @import("../streams/ReadableStreamDefaultReader.zig");
@@ -40,7 +40,14 @@ pub fn package(kind: Package, body: []const u8, content_type: ?[]const u8, resol
         .text => resolver.resolve("text", body_init.stripUtf8Bom(body)),
         .json => {
             const local = exec.js.local.?;
+            // JSON.parse's SyntaxError rejects the promise rather than escaping json()
+            var try_catch: js.TryCatch = undefined;
+            try_catch.init(local);
+            defer try_catch.deinit();
             const value = local.parseJSON(body_init.stripUtf8Bom(body)) catch {
+                if (try_catch.exceptionValue()) |exception| {
+                    return resolver.reject("json", exception);
+                }
                 return resolver.rejectError("json", .{ .syntax_error = "failed to parse" });
             };
             resolver.resolve("json", value);
@@ -94,7 +101,7 @@ pub const StreamConsumer = struct {
             .reader = reader,
             .resolver = try resolver.persist(),
         };
-        exec.page._body_reads.append(&self.node);
+        exec.page.group._body_reads.append(&self.node);
 
         // The body settles a microtask later at the earliest. Allows the caller
         // to attach its handlers first.
@@ -109,8 +116,8 @@ pub const StreamConsumer = struct {
 
     // Releases the reads still pending when their page goes away. Their JS is
     // gone by then, so only the memory is left to free.
-    pub fn releasePending(page: *Page) void {
-        while (page._body_reads.popFirst()) |node| {
+    pub fn releasePending(group: *PageGroup) void {
+        while (group._body_reads.popFirst()) |node| {
             const self: *StreamConsumer = @fieldParentPtr("node", node);
             self.arena.release();
         }
@@ -188,7 +195,7 @@ pub const StreamConsumer = struct {
 
     fn release(self: *StreamConsumer) void {
         self.resolver.release();
-        self.execution.page()._body_reads.remove(&self.node);
+        self.execution.pageGroup()._body_reads.remove(&self.node);
         self.arena.release();
     }
 };

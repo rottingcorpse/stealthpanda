@@ -525,6 +525,50 @@ test "cdp.input: keyboard input goes to the focused element inside an iframe" {
     try testing.expectEqual("", try outer.toStringSlice());
 }
 
+test "cdp.input: keyboard input goes to the focused element inside a shadow root" {
+    var ctx = try testing.context();
+    defer ctx.deinit();
+
+    const bc = try ctx.loadBrowserContext(.{});
+    const page = try bc.session.createPage();
+    const frame = page.frame().?;
+
+    const url = "http://localhost:9582/src/browser/tests/input_shadow_keys.html";
+    try frame.navigate(url, .{ .reason = .address_bar, .kind = .{ .push = null } });
+    try testing.waitForPage(bc);
+
+    var ls: lp.js.Local.Scope = undefined;
+    frame.js.localScope(&ls);
+    defer ls.deinit();
+
+    var try_catch: lp.js.TryCatch = undefined;
+    try_catch.init(&ls.local);
+    defer try_catch.deinit();
+
+    _ = try ls.local.compileAndRun("input.focus()", null);
+
+    try ctx.processMessage(.{
+        .id = 1,
+        .method = "Input.dispatchKeyEvent",
+        .params = .{ .type = "keyDown", .key = "a", .text = "a" },
+    });
+    try ctx.processMessage(.{
+        .id = 2,
+        .method = "Input.dispatchKeyEvent",
+        .params = .{ .type = "keyUp", .key = "a" },
+    });
+    try ctx.processMessage(.{
+        .id = 3,
+        .method = "Input.insertText",
+        .params = .{ .text = "bc" },
+    });
+
+    try testing.expect((try ls.local.compileAndRun(
+        "input.value === 'abc' && keys.join() === 'a' && document.activeElement.id === 'host'",
+        null,
+    )).isTrue());
+}
+
 test "cdp.input: dispatchMouseEvent mouseMoved fires hover events" {
     var ctx = try testing.context();
     defer ctx.deinit();
@@ -3415,8 +3459,10 @@ test "cdp.input: re-navigating an iframe drops the pointer state on its elements
 
     try lp.actions.click(text.asNode(), child);
     try page.input_pointer.press(child, text, .{});
+    try Frame.user_input.setPointerCapture(text, 1, child);
     try testing.expect(page.input_hover_target == text);
     try testing.expect(page.input_pointer.down_target == text);
+    try testing.expect(page.input_pointer.capture.pending == text);
 
     var ls: lp.js.Local.Scope = undefined;
     main.js.localScope(&ls);
@@ -3427,6 +3473,7 @@ test "cdp.input: re-navigating an iframe drops the pointer state on its elements
     try testing.expect(page.input_hover_target == null);
     try testing.expect(page.input_pointer.down_target == null);
     try testing.expectEqual(0, page.input_pointer.held);
+    try testing.expect(page.input_pointer.capture.pending == null);
 }
 
 test "cdp.input: a rejected touchEnd keeps the touch contact and an empty touchEnd recovers it" {
@@ -3491,6 +3538,7 @@ test "cdp.input: navigating an iframe clears a touch contact on its child docume
     _ = try bc.session.processQueuedNavigation();
     try testing.expect(std.mem.endsWith(u8, main.child_frames.items[0].url, "?touch-nav"));
     try testing.expect(main.page.input_touch.contact == null);
+    try testing.expect(main.page.input_touch.pointer == null);
     // A fresh contact is accepted: aim at the parent's own #text input so the
     // hit-test does not depend on where the iframe is laid out.
     const x = try (try ls.local.compileAndRun("document.getElementById('text').getBoundingClientRect().x", null)).toF64();

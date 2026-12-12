@@ -176,7 +176,7 @@ pub fn of(tool: Tool) Definition {
         },
         .extract => .{
             .description =
-            \\Extract structured data from the current page (navigate first). `schema` is a JSON object (passed as a string) mapping output field names to CSS-selector specs. It is NOT a JSON Schema — no "type"/"properties" wrappers; the keys ARE your output fields. Value shapes:
+            \\Extract structured data from the current page (navigate first). `schema` is a JSON object mapping output field names to CSS-selector specs. It is NOT a JSON Schema — no "type"/"properties" wrappers; the keys ARE your output fields. Value shapes:
             \\```text
             \\"<sel>"                                → first match's text (trimmed; null if no match)
             \\["<sel>"]                              → every match's text (string[])
@@ -202,7 +202,7 @@ pub fn of(tool: Tool) Definition {
                 \\{
                 \\  "type": "object",
                 \\  "properties": {
-                \\    "schema": { "type": "string", "description": "Extraction schema as a string: a JSON object literal mapping output field names to CSS-selector specs (see tool description). Not a JSON Schema." },
+                \\    "schema": { "type": "object", "description": "Extraction schema: an object mapping output field names to CSS-selector specs (see tool description). Not a JSON Schema." },
                 \\    "save": { "type": "string", "description": "Optional bridge-store key. The extracted JSON is stored under this name and exposed as `lp.<name>` in subsequent /evaluate calls." }
                 \\  },
                 \\  "required": ["schema"]
@@ -500,13 +500,13 @@ pub fn of(tool: Tool) Definition {
             ),
         },
         .getEnv => .{
-            .description = "With `name`: read an LP_* env var (other namespaces report as not set) — for non-secret config only (base URLs, flags). Without `name`: list LP_* names that are set (no values) — safe credential discovery. For secrets, pass `$LP_*` placeholders in tool args; never request a credential by name (the value would land in your context).",
-            .summary = "Read or list LP_* env vars",
+            .description = "List the LP_* env vars that are set, or with `name` say whether one is set. Never returns values: pass `$LP_*` placeholders in other tools' args and the browser substitutes them, so the value stays out of your context.",
+            .summary = "List or check LP_* env vars",
             .input_schema = minify(
                 \\{
                 \\  "type": "object",
                 \\  "properties": {
-                \\    "name": { "type": "string", "description": "Optional. If provided, must start with LP_; returns the value. If omitted, returns the list of LP_* names that are set." }
+                \\    "name": { "type": "string", "description": "Optional. An LP_* name to check. If omitted, returns the list of LP_* names that are set." }
                 \\  }
                 \\}
             ),

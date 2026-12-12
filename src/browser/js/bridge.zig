@@ -1058,6 +1058,7 @@ pub const PageJsApis = flattenTypes(&.{
     @import("../webapi/css/CSSConditionRule.zig"),
     @import("../webapi/css/CSSMediaRule.zig"),
     @import("../webapi/css/CSSSupportsRule.zig"),
+    @import("../webapi/css/CSSLayerBlockRule.zig"),
     @import("../webapi/css/MediaList.zig"),
     @import("../webapi/css/CSSStyleSheet.zig"),
     @import("../webapi/css/CSSStyleProperties.zig"),
@@ -1270,6 +1271,7 @@ pub const PageJsApis = flattenTypes(&.{
     @import("../webapi/ServiceWorkerContainer.zig"),
     @import("../webapi/ServiceWorkerRegistration.zig"),
     @import("../webapi/media/MediaError.zig"),
+    @import("../webapi/media/TimeRanges.zig"),
     @import("../webapi/media/TextTrack.zig"),
     @import("../webapi/media/TextTrackCue.zig"),
     @import("../webapi/media/TextTrackCueList.zig"),
@@ -1345,9 +1347,10 @@ pub const PageJsApis = flattenTypes(&.{
     // STEALTHPANDA: CSSOM interface classes (StyleSheet, CSSImportRule,
     // CSSKeyframesRule) — Chrome-exposed globals probed by instanceof
     // checks. The grouping-rule family (CSSGroupingRule, CSSConditionRule,
-    // CSSMediaRule, CSSSupportsRule, MediaList) is upstream's real one
-    // (webapi/css/, above); it must stay registered before these and must
-    // not be stubbed again, or the stub shadows the real class.
+    // CSSMediaRule, CSSSupportsRule, CSSLayerBlockRule, MediaList) is
+    // upstream's real one (webapi/css/, above); it must stay registered
+    // before these and must not be stubbed again, or the stub shadows the
+    // real class.
     @import("../../stealth/webapi/CssomClasses.zig"),
     // STEALTHPANDA: full Chrome window-class parity (measured diff:
     // 119 classes — CSS rule/typed-OM, SVG filter/animation, WebGL

@@ -11,6 +11,25 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 - **minor** (1.x.0) — new features or widened browser-API surface
 - **major** (x.0.0) — breaking changes
 
+## 1.4.0 — 2026-12-12
+- Merged upstream lightpanda `main` through 7fb792dac (243 commits since
+  1.3.7's base): CSS `column-rule-width`/length-validity fixes, `white-space:
+  pre-line` in `innerText`, disabled-`select` option selection, `noscript` and
+  closed-`details` layout, popups are now full Pages, `Page.getLayoutMetrics`
+  scroll reporting, `DOM.getNodeForLocation`, `configureLoading`'s `media`
+  resource type, MCP in-band tool error codes, and the CI/orderfile refreshes.
+- Conflict resolutions kept the fork's behaviour: the V8-context drain in
+  `Session.replaceRootImmediate` sits next to upstream's popup-inheritance
+  rewrite; the pointer-path tracking (1.3.7) rides on upstream's new
+  `routeMouse` gesture plumbing; `io.stealthpanda/errorCode` joins
+  `io.stealthpanda/searchEngine` under the fork's MCP meta namespace; the
+  docs CI step takes upstream's `-Ddev_fast` shared-V8 build under the fork's
+  artifact name.
+- Dropped the fork's presence-grade `CSSLayerBlockRule` window stub: upstream
+  now ships the real class (PR #5077), and a later-registered stub shadowed
+  it, breaking `instanceof CSSLayerBlockRule` for real layer rules. The
+  grouping-rule family comment in `bridge.zig` now names it too.
+
 ## 1.3.7 — 2026-12-12
 - CDP `Input.dispatchMouseEvent` with `mouseMoved` no longer teleports the
   pointer when a client jumps more than 100 px: the jump is expanded into a

@@ -17,6 +17,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 const std = @import("std");
+
 const lp = @import("lightpanda");
 
 const js = @import("../js/js.zig");
@@ -180,7 +181,7 @@ pub fn deinit(self: *Worker) void {
         self._worker_scope = null;
         scope.deinit();
     }
-    self._frame.page().event_listeners.removeTarget(self.asEventTarget());
+    self._frame.pageGroup().event_listeners.removeTarget(self.asEventTarget());
     self._arena.release();
 }
 
@@ -231,7 +232,7 @@ fn workerScriptContent(frame: *Frame, url: []const u8) ?[]const u8 {
 
     if (std.mem.startsWith(u8, url, "blob:")) {
         if (!Blob.urlBelongsToOrigin(url, frame.origin)) return null;
-        const entry = frame.page.blob_urls.get(url) orelse return null;
+        const entry = frame.page_group.blob_urls.get(url) orelse return null;
         return entry.blob._slice;
     }
     if (std.mem.startsWith(u8, url, "data:")) {

@@ -511,12 +511,20 @@
     \\                           the stylesheets, not only the ones layout
     \\                           uses. Shorthands and lengths are currently
     \\                           returned as written.
-    \\             privatecache  Let the HTTP cache (--http-cache-dir) store
-    \\                           responses with a Set-Cookie header, removing
-    \\                           the header. The cache and the cookie store
-    \\                           have different lifetimes and are shared
+    \\             privatecache  Let the HTTP cache (--http-cache-dir) act as a
+    \\                           private cache: it also stores responses with a
+    \\                           Set-Cookie header (removing the header),
+    \\                           responses marked Cache-Control: private, and
+    \\                           responses to requests with an Authorization
+    \\                           header. Runs without this feature ignore those
+    \\                           entries. The cache and the cookie store have
+    \\                           different lifetimes and are shared
     \\                           differently, so a cached response without its
     \\                           Set-Cookie can make later requests fail.
+    \\             sharedbrowser serve only: every CDP connection joins one
+    \\                           browser instead of getting its own. When
+    \\                           the first connection, the one that started
+    \\                           the browser, ends, the others are closed.
     \\             webgl         getContext returns a WebGL context that draws
     \\                           nothing, instead of null. Renderers without a
     \\                           fallback (Compose for Web) then run, and their
@@ -536,6 +544,12 @@
     \\                         first 16KB is read, for naturalWidth and
     \\                         naturalHeight (PNG, GIF, JPEG and WebP; 0 for
     \\                         other formats). Delays the window load event.
+    \\
+    \\             media       <audio> and <video> sources, so that error and the
+    \\                         load events reflect the real HTTP status, and
+    \\                         duration when possible. Nothing is decoded: at most
+    \\                         two 16KB ranges are read. Delays the window load
+    \\                         event.
     \\
     \\             stylesheet  Fetch external <link rel=stylesheet> resources so
     \\                         their rules contribute to computed styles (and

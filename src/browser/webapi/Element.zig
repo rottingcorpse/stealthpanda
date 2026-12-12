@@ -32,7 +32,6 @@ const stealth_identity = @import("../../stealth/identity.zig");
 const CSS = @import("CSS.zig");
 const Node = @import("Node.zig");
 const ShadowRoot = @import("ShadowRoot.zig");
-const TreeWalker = @import("TreeWalker.zig");
 const EventTarget = @import("EventTarget.zig");
 const collections = @import("collections.zig");
 const Sanitizer = @import("Sanitizer.zig");
@@ -473,7 +472,7 @@ pub fn getNamespaceURI(self: *const Element) ?[]const u8 {
 
 pub fn getNamespaceUri(self: *Element, frame: *Frame) ?[]const u8 {
     if (self._namespace != .unknown) return self._namespace.toUri();
-    return frame.page.element_namespace_uris.get(self);
+    return frame.page_group.element_namespace_uris.get(self);
 }
 
 pub fn lookupNamespaceURIForElement(self: *Element, prefix: ?[]const u8, frame: *Frame) ?[]const u8 {
@@ -815,6 +814,11 @@ pub fn hasAttributeInterned(self: *const Element, comptime name: []const u8) boo
     return self._attributes.hasInterned(name);
 }
 
+pub fn isHiddenUntilFound(self: *const Element) bool {
+    const value = self.getAttributeInterned("hidden") orelse return false;
+    return std.ascii.eqlIgnoreCase(value, "until-found") and self.getTag() != .embed;
+}
+
 /// Only HTML elements take the inert attribute. This is the element's own
 /// attribute; Node.isInert also checks its flat-tree ancestors.
 pub fn hasInertAttribute(self: *const Element) bool {
@@ -997,7 +1001,7 @@ pub fn attachShadow(self: *Element, opts: ShadowRoot.AttachOptions, frame: *Fram
         break :blk custom._definition != null;
     };
     const page = frame.page;
-    try page.element_shadow_roots.put(page.arena, self, shadow_root);
+    try page.group.element_shadow_roots.put(page.arena, self, shadow_root);
     self._flags.shadow_host = true;
     Frame.change.shadowAttached(self, frame);
     return shadow_root;
@@ -1010,7 +1014,7 @@ pub fn hostedShadowRoot(self: *Element, frame: *const Frame) ?*ShadowRoot {
     if (!self._flags.shadow_host) {
         return null;
     }
-    return frame.page.element_shadow_roots.get(self);
+    return frame.page_group.element_shadow_roots.get(self);
 }
 
 pub fn insertAdjacentElement(
@@ -1098,7 +1102,7 @@ pub fn getAttributeNames(self: *const Element, frame: *Frame) ![][]const u8 {
 
 pub fn getAttributeNamedNodeMap(self: *Element, frame: *Frame) !*Attribute.NamedNodeMap {
     const page = frame.page;
-    const gop = try page.attribute_named_node_map_lookup.getOrPut(page.arena, @intFromPtr(self));
+    const gop = try page.group.attribute_named_node_map_lookup.getOrPut(page.arena, @intFromPtr(self));
     if (!gop.found_existing) {
         gop.value_ptr.* = try frame._factory.create(Attribute.NamedNodeMap{ ._element = self });
     }
@@ -1110,7 +1114,7 @@ pub fn getAttributeNamedNodeMap(self: *Element, frame: *Frame) !*Attribute.Named
 pub fn getOrCreateStyle(self: *Element, frame: *Frame) !*CSSStyleProperties {
     const owner = self.ownerFrame(frame) orelse frame;
     const page = frame.page;
-    const gop = try page.element_styles.getOrPut(page.arena, self);
+    const gop = try page.group.element_styles.getOrPut(page.arena, self);
     if (!gop.found_existing) {
         gop.value_ptr.* = try CSSStyleProperties.init(.{ .inline_style = self }, owner);
     }
@@ -1122,7 +1126,7 @@ pub fn existingStyle(self: *Element, frame: *Frame) ?*CSSStyleProperties {
     if (!self._flags.has_inline_style) {
         return null;
     }
-    return frame.page.element_styles.get(self);
+    return frame.page_group.element_styles.get(self);
 }
 
 /// The inline style object, parsed from the style attribute on first use;
@@ -1159,7 +1163,7 @@ pub fn setStyle(self: *Element, value: []const u8, frame: *Frame) !void {
 
 pub fn getClassList(self: *Element, frame: *Frame) !*collections.DOMTokenList {
     const page = frame.page;
-    const gop = try page.element_class_lists.getOrPut(page.arena, self);
+    const gop = try page.group.element_class_lists.getOrPut(page.arena, self);
     if (!gop.found_existing) {
         gop.value_ptr.* = try frame._factory.create(collections.DOMTokenList{
             ._element = self,
@@ -1181,7 +1185,7 @@ pub fn setPartList(self: *Element, value: String, frame: *Frame) !void {
 
 pub fn getPartList(self: *Element, frame: *Frame) !*collections.DOMTokenList {
     const page = frame.page;
-    const gop = try page.element_part_lists.getOrPut(page.arena, self);
+    const gop = try page.group.element_part_lists.getOrPut(page.arena, self);
     if (!gop.found_existing) {
         gop.value_ptr.* = try frame._factory.create(collections.DOMTokenList{
             ._element = self,
@@ -1193,7 +1197,7 @@ pub fn getPartList(self: *Element, frame: *Frame) !*collections.DOMTokenList {
 
 pub fn getRelList(self: *Element, frame: *Frame) !*collections.DOMTokenList {
     const page = frame.page;
-    const gop = try page.element_rel_lists.getOrPut(page.arena, self);
+    const gop = try page.group.element_rel_lists.getOrPut(page.arena, self);
     if (!gop.found_existing) {
         gop.value_ptr.* = try frame._factory.create(collections.DOMTokenList{
             ._element = self,
@@ -1211,7 +1215,7 @@ pub const TokenListLookup = std.AutoHashMapUnmanaged(TokenListKey, *collections.
 
 pub fn getTokenList(self: *Element, comptime attribute: TokenListAttribute, frame: *Frame) !*collections.DOMTokenList {
     const page = frame.page;
-    const gop = try page.element_token_lists.getOrPut(page.arena, .{ .element = self, .attribute = attribute });
+    const gop = try page.group.element_token_lists.getOrPut(page.arena, .{ .element = self, .attribute = attribute });
     if (!gop.found_existing) {
         gop.value_ptr.* = try frame._factory.create(collections.DOMTokenList{
             ._element = self,
@@ -1223,7 +1227,7 @@ pub fn getTokenList(self: *Element, comptime attribute: TokenListAttribute, fram
 
 pub fn getDataset(self: *Element, frame: *Frame) !*DOMStringMap {
     const page = frame.page;
-    const gop = try page.element_datasets.getOrPut(page.arena, self);
+    const gop = try page.group.element_datasets.getOrPut(page.arena, self);
     if (!gop.found_existing) {
         gop.value_ptr.* = try frame._factory.create(DOMStringMap{
             ._element = self,
@@ -1666,6 +1670,7 @@ pub fn checkVisibility(self: *Element, opts_: ?CheckVisibilityOpts, frame: *Fram
     const opts = opts_ orelse CheckVisibilityOpts{};
     const owner = self.ownerFrame(frame) orelse return false;
     return !owner._style_manager.isHidden(self, .{
+        .check_skipped = true,
         .check_opacity = opts.checkOpacity or opts.opacityProperty,
         .check_visibility = opts.visibilityProperty or opts.checkVisibilityCSS,
     });
@@ -1731,9 +1736,25 @@ pub fn getElementAxis(self: *Element, frame: *Frame, comptime axis: Axis) Axis.S
 
     // An empty box, which a size-contained one is whatever it holds
     if (self.ownerFrame(frame)) |owner| {
-        const kind = owner._style_manager.sizeContainment(self);
+        const style_manager = &owner._style_manager;
+        const kind = style_manager.sizeContainment(self);
         if (kind == .size or (axis == .width and kind == .inline_size)) {
             return .{ .value = 0 };
+        }
+
+        // some controls have a natural size
+        // Check the type, not the tag: an <input> inside <svg> has tag .input.
+        const natural = if (self.is(Html.Input)) |input| blk: {
+            if (input.widgetSize(axis)) |size| {
+                return .{ .value = size };
+            }
+            break :blk input.naturalSize(axis, style_manager.computedFontSize(self));
+        } else if (self.is(Html.TextArea)) |textarea|
+            textarea.naturalSize(axis, style_manager.computedFontSize(self))
+        else
+            null;
+        if (natural) |size| {
+            return .{ .value = size + style_manager.boxEdges(self, axis).padding.px };
         }
     }
     return .{ .value = 5.0 };
@@ -1875,7 +1896,7 @@ pub fn clientOrigin(self: *Element, frame: *Frame) struct { x: f64, y: f64 } {
 // fired events and the document comparison stay in the element's frame.
 pub fn getScrollTop(self: *Element, frame: *Frame) u32 {
     const owner = self.ownerFrame(frame) orelse return 0;
-    const pos = owner.page.element_scroll_positions.get(self) orelse return 0;
+    const pos = owner.page_group.element_scroll_positions.get(self) orelse return 0;
     return pos.y;
 }
 
@@ -1885,7 +1906,7 @@ pub fn setScrollTop(self: *Element, value: i32, frame: *Frame) !void {
 
 pub fn getScrollLeft(self: *Element, frame: *Frame) u32 {
     const owner = self.ownerFrame(frame) orelse return 0;
-    const pos = owner.page.element_scroll_positions.get(self) orelse return 0;
+    const pos = owner.page_group.element_scroll_positions.get(self) orelse return 0;
     return pos.x;
 }
 
@@ -2357,9 +2378,9 @@ pub fn clone(self: *Element, deep: bool, document: *const Node.Document, frame: 
     // A namespace outside the built-in set lives in a side table; the clone
     // must report the same namespaceURI.
     if (self._namespace == .unknown) {
-        const page = document._page;
-        if (page.element_namespace_uris.get(self)) |uri| {
-            try page.element_namespace_uris.put(page.arena, node.as(Element), uri);
+        const group = document._page_group;
+        if (group.element_namespace_uris.get(self)) |uri| {
+            try group.element_namespace_uris.put(group.arena, node.as(Element), uri);
         }
     }
 
@@ -2580,7 +2601,7 @@ const ScrollWrite = union(enum) {
 /// that lands where the offsets already are doesn't even take a map entry.
 fn writeScroll(self: *Element, write: ScrollWrite, frame: *Frame) !bool {
     const owner = self.ownerFrame(frame) orelse return false;
-    const current: ScrollPosition = owner.page.element_scroll_positions.get(self) orelse .{};
+    const current: ScrollPosition = owner.page_group.element_scroll_positions.get(self) orelse .{};
 
     var x = current.x;
     var y = current.y;
@@ -2594,7 +2615,7 @@ fn writeScroll(self: *Element, write: ScrollWrite, frame: *Frame) !bool {
         return false;
     }
 
-    const gop = try owner.page.element_scroll_positions.getOrPut(owner.page.arena, self);
+    const gop = try owner.page_group.element_scroll_positions.getOrPut(owner.page.arena, self);
     if (!gop.found_existing) {
         gop.value_ptr.* = .{};
     }
@@ -2660,7 +2681,7 @@ const ScrollEventTask = struct {
 
     fn cancelled(ptr: *anyopaque) void {
         const self: *ScrollEventTask = @ptrCast(@alignCast(ptr));
-        if (self.frame.page.element_scroll_positions.getPtr(self.element)) |pos| {
+        if (self.frame.page_group.element_scroll_positions.getPtr(self.element)) |pos| {
             pos.state = .done;
         }
         self.frame._factory.destroy(self);
@@ -2669,7 +2690,7 @@ const ScrollEventTask = struct {
     fn run(ptr: *anyopaque) anyerror!?u32 {
         const self: *ScrollEventTask = @ptrCast(@alignCast(ptr));
         const f = self.frame;
-        const pos = f.page.element_scroll_positions.getPtr(self.element) orelse {
+        const pos = f.page_group.element_scroll_positions.getPtr(self.element) orelse {
             f._factory.destroy(self);
             return null;
         };
@@ -2768,6 +2789,18 @@ pub fn getTag(self: *const Element) Tag {
         },
         .svg => self.subtype(Svg).getTag(),
     };
+}
+
+pub fn setPointerCapture(self: *Element, pointer_id: i32, frame: *Frame) !void {
+    return user_input.setPointerCapture(self, pointer_id, frame);
+}
+
+pub fn releasePointerCapture(self: *Element, pointer_id: i32, frame: *Frame) !void {
+    return user_input.releasePointerCapture(self, pointer_id, frame);
+}
+
+pub fn hasPointerCapture(self: *Element, pointer_id: i32, frame: *Frame) bool {
+    return user_input.hasPointerCapture(self, pointer_id, frame);
 }
 
 pub fn ownerFrame(self: *const Element, frame: *const Frame) ?*Frame {
@@ -3246,6 +3279,9 @@ pub const JsApi = struct {
     pub const getElementsByClassName = bridge.function(Element.getElementsByClassName, .{});
     pub const children = bridge.accessor(Element.getChildren, null, .{ .cache = .{ .private = "children" } });
     pub const focus = bridge.function(Element.focus, .{});
+    pub const setPointerCapture = bridge.function(Element.setPointerCapture, .{});
+    pub const releasePointerCapture = bridge.function(Element.releasePointerCapture, .{});
+    pub const hasPointerCapture = bridge.function(Element.hasPointerCapture, .{});
     pub const blur = bridge.function(Element.blur, .{});
     pub const scrollIntoView = bridge.function(Element.scrollIntoView, .{});
     pub const scrollIntoViewIfNeeded = bridge.function(Element.scrollIntoViewIfNeeded, .{});

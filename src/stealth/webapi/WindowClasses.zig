@@ -27,7 +27,6 @@ pub fn registerTypes() []const type {
         CSSFunctionDescriptors,
         CSSFunctionRule,
         CSSKeyframeRule,
-        CSSLayerBlockRule,
         CSSLayerStatementRule,
         CSSMarginRule,
         CSSNamespaceRule,
@@ -283,20 +282,6 @@ pub const CSSKeyframeRule = struct {
 
         pub const Meta = struct {
             pub const name = "CSSKeyframeRule";
-            pub var class_id: bridge.ClassId = undefined;
-        };
-    };
-};
-
-/// CSSLayerBlockRule � presence-grade (Chrome window global).
-pub const CSSLayerBlockRule = struct {
-    _pad: bool = false,
-
-    pub const JsApi = struct {
-        pub const bridge = js.Bridge(CSSLayerBlockRule);
-
-        pub const Meta = struct {
-            pub const name = "CSSLayerBlockRule";
             pub var class_id: bridge.ClassId = undefined;
         };
     };
