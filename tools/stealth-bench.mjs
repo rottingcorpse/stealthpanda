@@ -132,6 +132,49 @@ function classify(sample) {
 const sites = parseCsv(readFileSync(sitesPath, 'utf8'));
 writeFileSync(outPath, 'task_id,vendor,site,outcome,detail,ms\n');
 
+// Visit-plus-browse: after the document has had a moment to settle, move the
+// mouse along a short curve and scroll. Anti-bot behavioural sensors score
+// pointer telemetry and scroll activity; a visit with no input at all is a
+// strong tell. The path is fixed (not site-specific) and is dispatched as
+// trusted CDP input, so both browsers get the same interaction.
+async function browse(cdp, session) {
+  let w = 1280, h = 800;
+  try {
+    const r = await cdp.send('Runtime.evaluate', {
+      expression: 'JSON.stringify({w: innerWidth, h: innerHeight})', returnByValue: true,
+    }, session);
+    const d = JSON.parse(r.result?.value || '{}');
+    if (d.w > 0) { w = d.w; h = d.h; }
+  } catch {}
+  const x0 = w * 0.20, y0 = h * 0.30;
+  const x1 = w * 0.70, y1 = h * 0.60;
+  const steps = 10;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const ease = t * t * (3 - 2 * t);
+    const px = x0 + (x1 - x0) * ease + Math.sin(t * Math.PI) * w * 0.03;
+    const py = y0 + (y1 - y0) * ease + Math.cos(t * Math.PI) * h * 0.02;
+    try {
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved', x: px, y: py, button: 'none', buttons: 0,
+      }, session);
+    } catch {}
+    await new Promise((r) => setTimeout(r, 25 + Math.random() * 30));
+  }
+  try {
+    await cdp.send('Input.dispatchMouseEvent', {
+      type: 'mouseWheel', x: x1, y: y1, deltaX: 0, deltaY: 320,
+    }, session);
+  } catch {}
+  await new Promise((r) => setTimeout(r, 700));
+  try {
+    await cdp.send('Input.dispatchMouseEvent', {
+      type: 'mouseMoved', x: x1 - 40, y: y1 - 80, button: 'none', buttons: 0,
+    }, session);
+  } catch {}
+  await new Promise((r) => setTimeout(r, 500));
+}
+
 const tally = new Map();
 for (const row of sites) {
   const url = row.site.startsWith('http') ? row.site : `https://${row.site}`;
@@ -148,6 +191,10 @@ for (const row of sites) {
       // through to sampling instead of recording a blank page.
       if (!String(navErr).includes('timeout Page.navigate')) throw navErr;
     }
+    // Let the document settle, then act like a visitor for a moment before
+    // the content sample is taken.
+    await new Promise((r) => setTimeout(r, 1200));
+    await browse(cdp, session);
     // Give the page time to render or serve its interstitial. 30s: a heavy
     // page can need >12s before body.innerText becomes meaningful, and
     // sampling too early scored loaded pages as empty. Keep the *best*

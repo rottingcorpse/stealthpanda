@@ -11,6 +11,19 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 - **minor** (1.x.0) — new features or widened browser-API surface
 - **major** (x.0.0) — breaking changes
 
+## 1.3.7 — 2026-12-12
+- CDP `Input.dispatchMouseEvent` with `mouseMoved` no longer teleports the
+  pointer when a client jumps more than 100 px: the jump is expanded into a
+  human-like path (`stealth_behavior.mousePath`) and every step is dispatched
+  as trusted input at an 8 ms cadence before the jittered final position.
+  Small moves keep the existing micro-tremor; stood-down builds still move to
+  the exact coordinates. The last pointer position is tracked per page
+  (`PointerButtons.last_x`/`last_y`).
+- `tools/stealth-bench.mjs` performs a fixed browse gesture (a 10-step eased
+  mouse curve, a wheel scroll and settle waits) after the document settles and
+  before content sampling, so behavioural sensors see input telemetry on both
+  measured browsers instead of a pure-load visit.
+
 ## 1.3.6 — 2026-12-09
 
 - `navigator.connection` is a real `EventTarget`, as in Chrome:

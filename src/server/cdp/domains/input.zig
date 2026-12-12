@@ -166,12 +166,28 @@ fn dispatchMouseEvent(cmd: *CDP.Command) !void {
         .mousePressed => try Frame.user_input.triggerMousePress(frame, params.x, params.y, button, params.clickCount, modifiers),
         .mouseReleased => try Frame.user_input.triggerMouseRelease(frame, params.x, params.y, button, params.clickCount, modifiers),
         .mouseMoved => {
-            // STEALTHPANDA: micro-tremor on every mouse move. Stood-down
-            // (internal test) builds move to the exact coordinates.
+            // STEALTHPANDA: a teleporting client gets a human-like path;
+            // small steps are only tremored. Stood-down (internal test)
+            // builds move to the exact coordinates.
             if (!stealth_identity.enabled) {
                 try Frame.user_input.triggerMouseMove(frame, params.x, params.y, modifiers);
             } else {
                 var beh = stealth_behavior.Behavior.init(@intCast(@import("lightpanda").datetime.milliTimestamp(.boot)));
+                const pointer = &frame.page.input_pointer;
+                if (pointer.last_x != null and pointer.last_y != null) {
+                    const lx = pointer.last_x.?;
+                    const ly = pointer.last_y.?;
+                    const dx = params.x - lx;
+                    const dy = params.y - ly;
+                    if (dx * dx + dy * dy > 100 * 100) {
+                        var points: [64]stealth_behavior.PathPoint = undefined;
+                        const n = stealth_behavior.mousePath(&beh, lx, ly, params.x, params.y, &points);
+                        for (points[0..n]) |p| {
+                            try Frame.user_input.triggerMouseMove(frame, p.x, p.y, modifiers);
+                            @import("lightpanda").io.sleep(.fromMilliseconds(8), .awake) catch {};
+                        }
+                    }
+                }
                 const j = stealth_behavior.jitterMouse(&beh, params.x, params.y);
                 try Frame.user_input.triggerMouseMove(frame, j.x, j.y, modifiers);
             }

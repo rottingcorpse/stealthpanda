@@ -386,6 +386,10 @@ fn buttonsBitmask(button: i32) u16 {
 pub const PointerButtons = struct {
     /// Mask of buttons currently held.
     held: u16 = 0,
+    /// Last pointer position, so a teleporting client can be expanded into a
+    /// human-like path (see the CDP mouse-move handler).
+    last_x: ?f64 = null,
+    last_y: ?f64 = null,
     /// Whether the gesture's opening pointerdown suppressed the compat mouse
     /// events; held for the whole gesture so each split message reads it here.
     mousedown_suppressed: bool = false,
@@ -666,6 +670,8 @@ pub fn pointInFrame(from: *Frame, to: *Frame, x: f64, y: f64) Point {
 }
 
 pub fn triggerMousePress(frame: *Frame, x: f64, y: f64, button: i32, click_count: i32, modifiers: Modifiers) !void {
+    frame.page.input_pointer.last_x = x;
+    frame.page.input_pointer.last_y = y;
     const hit = try mouseHitTest(frame, x, y);
     const target = hit.target orelse {
         // Don't leave a prior gesture's state for the next message to misread.
@@ -695,6 +701,8 @@ pub fn triggerMousePress(frame: *Frame, x: f64, y: f64, button: i32, click_count
 }
 
 pub fn triggerMouseMove(frame: *Frame, x: f64, y: f64, modifiers: Modifiers) !void {
+    frame.page.input_pointer.last_x = x;
+    frame.page.input_pointer.last_y = y;
     const hit = try mouseHitTest(frame, x, y);
     const target = hit.target orelse {
         // A miss ends hover without releasing a held button.
@@ -716,6 +724,8 @@ pub fn triggerMouseMove(frame: *Frame, x: f64, y: f64, modifiers: Modifiers) !vo
 
 pub fn triggerMouseRelease(frame: *Frame, x: f64, y: f64, button: i32, click_count: i32, modifiers: Modifiers) !void {
     const pointer = &frame.page.input_pointer;
+    pointer.last_x = x;
+    pointer.last_y = y;
     // A release that misses every element still lets go of the button, so
     // the next message doesn't read it as held.
     const hit = mouseHitTest(frame, x, y) catch |err| {
