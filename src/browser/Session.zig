@@ -445,8 +445,9 @@ pub const OpenPopupOpts = struct {
     initiator_origin: ?[]const u8, // The origin of the frame that opens it.
 };
 
-// A new top-level browsing context, opened by `opener_page`'s script
-pub fn openPopup(self: *Session, opener_page: *Page, opts: OpenPopupOpts) !*Frame {
+// A new top-level browsing context, opened by `opener`'s script
+pub fn openPopup(self: *Session, opener: *Frame, opts: OpenPopupOpts) !*Frame {
+    const opener_page = opener.page;
     const frame_id = self.nextFrameId();
     const group = if (opts.opener != null) opener_page.group else null;
     const popup = try self.installNewActivePage(frame_id, group, null);
@@ -472,6 +473,7 @@ pub fn openPopup(self: *Session, opener_page: *Page, opts: OpenPopupOpts) !*Fram
     // the tools count them: a popup that never opened mustn't be one
     errdefer _ = owner.popups.pop();
     page.popup_owner = owner.frame._frame_id;
+    self.notification.dispatch(.popup_opened, &.{ .popup = popup, .opener = opener });
 
     popup.navigate(opts.url, .{ .reason = .script, .initiator_origin = opts.initiator_origin }) catch |err| {
         log.debug(.frame, "popup navigate failure", .{ .url = opts.url, .err = err });
@@ -502,25 +504,30 @@ fn processClosingPages(self: *Session) bool {
     // A page closed another way since (CDP, a replacement's commit) left the
     // list (queuePageDestruction). Popped, since closing one can remove others.
     while (self._closing_pages.pop()) |page| {
-        self.notification.dispatch(.frame_remove, .{ .frame_id = page.frame._frame_id, .closing = true });
-        if (page.replacement) |pending| {
-            self.discardPendingPage(pending);
-        }
-        self.removePageFromList(page);
-
-        if (page.group.isShared() == false) {
-            self.queuePageDestruction(page);
-            continue;
-        }
-        // The other Pages' JS can still use its Window: its frames stay until
-        // the group goes.
-        page.group.forgetOpener(page.frame.window);
-        page.group.parkPage(page) catch |err| {
-            log.err(.browser, "park closed popup", .{ .err = err });
-            self.queuePageDestruction(page);
-        };
+        self.removeClosedPage(page);
     }
     return true;
+}
+
+// Takes `page`, whose frames were closed (Frame.close), out of the session.
+fn removeClosedPage(self: *Session, page: *Page) void {
+    self.notification.dispatch(.frame_remove, .{ .frame_id = page.frame._frame_id, .closing = true });
+    if (page.replacement) |pending| {
+        self.discardPendingPage(pending);
+    }
+    self.removePageFromList(page);
+
+    if (page.group.isShared() == false) {
+        self.queuePageDestruction(page);
+        return;
+    }
+    // The other Pages' JS can still use its Window: its frames stay until
+    // the group goes.
+    page.group.forgetOpener(page.frame.window);
+    page.group.parkPage(page) catch |err| {
+        log.err(.browser, "park closed popup", .{ .err = err });
+        self.queuePageDestruction(page);
+    };
 }
 
 // Tear down the live page for `frame_id` and any in-flight replacement.
@@ -528,12 +535,23 @@ pub fn closePage(self: *Session, frame_id: u32) void {
     const live = self.livePage(frame_id) orelse return;
 
     // Its popups go with it. Chrome keeps them open, as tabs of their own,
-    // but ours aren't targets a client can see or close yet (CDP, BiDi), and
-    // the agent's tools would fall back to one as pages[0].
+    // but ours aren't BiDi contexts yet, and the agent's tools would fall
+    // back to one as pages[0].
     for (live.popups.items) |popup_id| {
         if (popup_id != frame_id) {
             self.closePage(popup_id);
         }
+    }
+
+    // As for window.close(): the other Pages of its group still see its
+    // Window (w.closed), so it's parked, not destroyed.
+    if (live.group.isShared()) {
+        if (std.mem.findScalar(*Page, self._closing_pages.items, live)) |i| {
+            _ = self._closing_pages.swapRemove(i);
+        }
+        live.frame.close();
+        self.removeClosedPage(live);
+        return;
     }
 
     // If a navigation is in flight, drop the pending Page first. Its
@@ -824,6 +842,41 @@ pub fn executionsForOrigin(self: *Session, arena: std.mem.Allocator, origin: []c
         try page.appendExecutionsForOrigin(arena, origin, &list);
     }
     return list.items;
+}
+
+// Emulated offline (CDP's Network.emulateNetworkConditions): requests fail as
+// with no network, navigator.onLine is false, and every window hears the
+// change before this returns. The handlers run page JS, which can add or
+// remove pages and frames, so the windows are collected first. A closed page
+// or a removed frame is only freed later, so the list stays valid.
+pub fn setOffline(self: *Session, offline: bool) !void {
+    const client = &self.browser.http_client;
+    if (client.offline == offline) {
+        return;
+    }
+    client.offline = offline;
+
+    const arena = try self.getArena(.tiny, "Session.setOffline");
+    defer arena.release();
+
+    var frames: std.ArrayList(*Frame) = .empty;
+    for (self.pages.items) |page| {
+        if (page.replaces != null) {
+            // pending, its replaced page is the live one
+            continue;
+        }
+        try appendFrameTree(arena.allocator(), &page.frame, &frames);
+    }
+    for (frames.items) |frame| {
+        try Window.fireOnlineChange(frame, offline);
+    }
+}
+
+fn appendFrameTree(arena: std.mem.Allocator, frame: *Frame, list: *std.ArrayList(*Frame)) !void {
+    try list.append(arena, frame);
+    for (frame.child_frames.items) |child| {
+        try appendFrameTree(arena, child, list);
+    }
 }
 
 pub fn scheduleNavigation(_: *Session, frame: *Frame) !void {

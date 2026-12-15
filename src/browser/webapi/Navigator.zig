@@ -191,8 +191,9 @@ pub fn getLanguage(_: *const Navigator, exec: *const Execution) []const u8 {
     return if (languages.len == 0) "" else languages[0];
 }
 
-pub fn getOnLine(_: *const Navigator) bool {
-    return true;
+/// False while offline is emulated (Network.emulateNetworkConditions)
+pub fn getOnLine(_: *const Navigator, exec: *const Execution) bool {
+    return exec.session.browser.http_client.offline == false;
 }
 
 fn getCookieEnabled(_: *const Navigator) bool {

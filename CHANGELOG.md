@@ -11,6 +11,33 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 - **minor** (1.x.0) — new features or widened browser-API surface
 - **major** (x.0.0) — breaking changes
 
+## 1.5.0 — 2026-12-15
+- Merged upstream lightpanda `main` through 38adfc2e2 (107 commits since
+  1.4.4's base 7fb792dac; 69 non-merge). Highlights:
+  - **New / widened surface**: CDP `DOMStorage` domain, `Network.emulateNetworkConditions` offline (+ emulated-offline state moved into `Session`, applied to WebSockets, new contexts start online), popups reported as CDP targets, `calc(...)` sizes, SVG `viewBox` / `SVGRect` `getBBox()`/`createSVGRect()`, async `document.write`, `FontFaceSet` tracking from `PageGroup`, WebCodecs transfer-buffer handling, user-preference CSS media features, `text/yaml` + `application/*+json` rendered as text, percent-decoded download filenames.
+  - **Fixes**: CSS `@media` re-evaluated on viewport change, closed-`<details>` summary/computed-display and restyle-on-move, `getComputedStyle` `%` padding reported as px, XHR `loadstart` fired from `send()` (and a listener that ends `send()` stops the next `loadstart`), `<br>` ends its line, file-input default size, SVG/AVIF natural sizes, `srcset` width descriptors measured against `sizes`, dialog focus management (autofocus descendant, reentrant/nested transitions, focus-on-open), `VideoFrame`/`AudioData` overflow guards, i32-negation overflow guard, cache + URL blocklist reset on context disposal, stylesheet append/replace perf, orderfile regenerated.
+  - **Deps**: `zig-v8-fork` upgraded to v0.6.6 (V8 stays 15.5.35.13); the prebuilt cache is keyed on the tag, so `make download-v8` refreshes it.
+- Conflict resolutions: the only textual conflict was `README.md`, where the
+  fork keeps its own StealthPanda readme (upstream's edits apply to the
+  upstream readme this fork no longer carries). The 22 other files touched on
+  both sides — `Session.zig`, `user_input.zig`, `bridge.zig`, `Navigator.zig`,
+  `Window.zig`, `HttpClient.zig`, `http.zig`, `CDP.zig`, `Server.zig`,
+  `protocol.json`, the webapi `Blob`/`Document`/`Element`/`DOMMatrix`/
+  `WorkerNavigator`/`WebSocket`/`storage` files, `tools.zig`, `build.zig.zon`,
+  the release workflow, `README`/`SECURITY` — auto-merged with the fork's
+  `// STEALTHPANDA` hooks intact; the full test suite (2795 tests) and the
+  release gate re-verified the stealth surface afterwards.
+- Stealth Bench V1 (BladeBro's 80-site methodology, `tools/stealth-bench.mjs`,
+  visit-only) re-run on 2026-12-15 through the same Evomi US-residential egress
+  (timezone aligned to the exit): **61/80 (76.3%)**, vs **57/80** for the latest
+  1.4.4 run — net **+4**, and no stealth regression. The release gate passed
+  every gate (vectors 107/107, oracle with no newly-divergent probe, WebGL
+  constants identical, TLS ClientHello identical to Chrome, sannysoft rows
+  identical); the window-shape key set differing from Chrome shrank 16 → 11.
+  The two sites that flipped versus 1.4.4 are egress variance, not a regression:
+  anntaylor.com passed on re-test, and anthropologie.com returns `blank(200)`
+  identically on 1.4.4 and 1.5.0 on the same egress in a 3-pair A/B.
+
 ## 1.4.4 — 2026-12-12
 - ClientHello wire surface, tier 3 of the netweir gap analysis: ships the
   ECH GREASE (`fe0d`) machinery — the in-graph boringssl patch and the

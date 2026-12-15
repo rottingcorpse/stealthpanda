@@ -1139,6 +1139,8 @@ pub const ErrorReason = enum {
     robots_blocked,
     robots_unreachable,
     bot_challenge,
+    // Network.emulateNetworkConditions' offline
+    offline,
     other,
 };
 
@@ -1170,6 +1172,7 @@ pub fn errorReason(err: anyerror) ErrorReason {
         error.RobotsBlocked => .robots_blocked,
         error.RobotsUnreachable => .robots_unreachable,
         error.BotChallenge => .bot_challenge,
+        error.InternetDisconnected => .offline,
         else => .other,
     };
 }
@@ -1205,6 +1208,12 @@ fn makeSockAddrV4(ip: [4]u8) libcurl.CurlSockAddr {
 }
 
 const testing = @import("../testing.zig");
+
+test "errorReason" {
+    try testing.expectEqual(ErrorReason.offline, errorReason(error.InternetDisconnected));
+    try testing.expectEqual(ErrorReason.robots_blocked, errorReason(error.RobotsBlocked));
+    try testing.expectEqual(ErrorReason.other, errorReason(error.UrlBlocked));
+}
 
 test "isBadPort" {
     for ([_]u16{ 1, 22, 25, 143, 6697, 10080 }) |port| {

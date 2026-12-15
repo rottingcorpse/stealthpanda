@@ -115,7 +115,7 @@ pub fn getPropertyValue(self: *const CSSStyleDeclaration, property_name: []const
     const owner = element.ownerFrame(frame) orelse return "";
     const style_manager = &owner._style_manager;
     const id = style_manager.customPropertyId(element, normalized) orelse return "";
-    return std.mem.trim(u8, style_manager.customPropertyValue(element, id) orelse "", &std.ascii.whitespace);
+    return std.mem.trim(u8, style_manager.customPropertyValue(frame.local_arena, element, id) orelse "", &std.ascii.whitespace);
 }
 
 pub fn getKnownPropertyValue(self: *const CSSStyleDeclaration, id: properties.Id, frame: *Frame) []const u8 {
@@ -269,7 +269,7 @@ fn cascadedValue(self: *const CSSStyleDeclaration, id: properties.Id, frame: *Fr
     const style_manager = &owner._style_manager;
 
     if (properties.knownName(id) == null) {
-        return style_manager.customPropertyValue(element, id) orelse "";
+        return style_manager.customPropertyValue(frame.local_arena, element, id) orelse "";
     }
 
     switch (id) {
@@ -324,6 +324,7 @@ fn computedLength(id: properties.Id, inherited: Inherited, element: *Element, st
     const ctx: LengthContext = .{
         .style_manager = style_manager,
         .element = if (is_number) element else inherited.from,
+        .box = element,
         .arena = arena,
         .owner = owner,
     };
@@ -333,7 +334,10 @@ fn computedLength(id: properties.Id, inherited: Inherited, element: *Element, st
 const LengthContext = struct {
     owner: *Frame,
     arena: Allocator,
+    // whose font sizes an em
     element: *Element,
+    // whose value it is
+    box: *Element,
     style_manager: *StyleManager,
 
     pub fn em(self: LengthContext) f64 {
@@ -351,6 +355,24 @@ const LengthContext = struct {
 
     pub fn vh(self: LengthContext) f64 {
         return self.style_manager.viewportUnit(.height);
+    }
+
+    pub fn paddingBase(self: LengthContext) ?f64 {
+        const box = self.box;
+        const style_manager = self.style_manager;
+        if (style_manager.isHidden(box, .{}) or style_manager.hasDisplayContents(box) or style_manager.isPlainInline(box)) {
+            // kept as-is
+            return null;
+        }
+
+        if (box._type == .svg) {
+            const parent = box.asNode().parentElement() orelse return null;
+            if (parent._type == .svg) {
+                // svg box value is kept as-is
+                return null;
+            }
+        }
+        return layout.containingBlockWidth(box, self.owner);
     }
 };
 
@@ -1543,9 +1565,8 @@ fn computedDisplay(style_manager: *StyleManager, element: *Element, frame: *Fram
         // reaches. A <noscript> or a closed <details>' content has no box
         // whatever its display, but reports the author's (Chrome).
         if (style_manager.hasDisplayNone(current)) {
-            if (style_manager.displayKeyword(current) == .ua or StyleManager.neverRendered(current) == false) {
-                return "none";
-            }
+            if (StyleManager.neverRendered(current) == false) return "none";
+            if (style_manager.displayKeyword(current) == .ua and StyleManager.neverRenderedReportsNone(current, frame)) return "none";
         }
         if (style_manager.hasDisplayContents(current)) {
             return "contents";
@@ -1558,6 +1579,13 @@ fn computedDisplay(style_manager: *StyleManager, element: *Element, frame: *Fram
             else => |keyword| return keyword.computed().?,
         }
     }
+}
+
+/// details > summary:first-of-type { display: list-item }
+fn isDetailsSummary(element: *const Element) bool {
+    const parent = element.asConstNode().parentElement() orelse return false;
+    const details = parent.is(Element.Html.Details) orelse return false;
+    return details.summary() == element;
 }
 
 /// The UA stylesheet's value for `element`, when it isn't the initial value.
@@ -1609,10 +1637,11 @@ fn getDefaultDisplay(element: *const Element) []const u8 {
         .dialog, .dd, .dir, .div, .dl, .dt, .fieldset, .figcaption, .figure,
         .footer, .form, .frame, .frameset, .h1, .h2, .h3, .h4, .h5, .h6, .header,
         .heading, .hgroup, .hr, .legend, .main, .menu, .nav, .ol, .optgroup,
-        .option, .p, .plaintext, .pre, .search, .section, .summary, .ul,
+        .option, .p, .plaintext, .pre, .search, .section, .ul,
         => "block",
         // zig fmt: on
         .li => "list-item",
+        .summary => if (isDetailsSummary(element)) "list-item" else "block",
         .button, .input, .marquee, .meter, .progress, .select, .textarea => "inline-block",
         .table => "table",
         .caption => "table-caption",

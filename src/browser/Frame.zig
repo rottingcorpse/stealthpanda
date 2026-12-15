@@ -2046,12 +2046,17 @@ fn processBody(self: *Frame, transfer: *HttpClient.Transfer, body: []const u8) !
                 }
                 self._parse_state = .{ .html = .{ .xml = true } };
             },
-            .application_json, .text_javascript, .text_css, .text_plain, .text_markdown => {
-                // Plain text decodes with its BOM, else the Content-Type
-                // charset, else UTF-8.
-                const label = Mime.bomCharset(body) orelse mime.explicitCharset();
-                self.charset = if (h5e.EncodingInfo.forLabel(label)) |info| info.name() else "UTF-8";
-                self._parse_state = .text;
+            .application_json, .text_javascript, .text_css, .text_plain, .text_markdown, .other_text => {
+                if (mime.content_type == .other_text and mime.content_type.other_text.download) {
+                    // Chrome downloads these (CSV, vCard...) rather than showing them.
+                    self._parse_state = .raw;
+                } else {
+                    // Plain text decodes with its BOM, else the Content-Type
+                    // charset, else UTF-8.
+                    const label = Mime.bomCharset(body) orelse mime.explicitCharset();
+                    self.charset = if (h5e.EncodingInfo.forLabel(label)) |info| info.name() else "UTF-8";
+                    self._parse_state = .text;
+                }
             },
             .image_jpeg, .image_gif, .image_png, .image_webp => {
                 self._parse_state = .image;
@@ -2559,7 +2564,7 @@ pub fn openPopup(self: *Frame, opts: OpenPopupOpts) !*Frame {
         break :blk try URL.resolve(self.call_arena, frame_base, opts.url, .{ .encoding = self.charset });
     };
 
-    const popup = try self._session.openPopup(self.page, .{
+    const popup = try self._session.openPopup(self, .{
         .url = resolved_url,
         .name = opts.name,
         .opener = opts.opener,
@@ -2694,8 +2699,9 @@ fn queueEvent(self: *Frame, event: QueuedEvent) !void {
     }
 }
 
-// An element that becomes inert can't stay focused. Fire its blur on the next tick
-fn scheduleFocusFixup(self: *Frame) !void {
+// A focused element that stops being focusable (inert, hidden, outside the
+// top modal) loses focus. Like browsers, fire its blur on a later tick.
+pub fn scheduleFocusFixup(self: *Frame) !void {
     if (self._focus_fixup_pending or self.document._active_element == null) {
         return;
     }
@@ -2704,7 +2710,7 @@ fn scheduleFocusFixup(self: *Frame) !void {
             const f: *Frame = @ptrCast(@alignCast(ctx));
             f._focus_fixup_pending = false;
             const active = f.document._active_element orelse return null;
-            if (active.asNode().isInert(f)) {
+            if (active.isFocusable(f) == false) {
                 try active.blur(f);
             }
             return null;
@@ -4925,6 +4931,30 @@ test "Frame: plain text decodes with its BOM" {
     try @import("dump.zig").root(frame.document, .{}, &buf.writer, frame);
     try testing.expectEqual("<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body><pre>café&lt;</pre></body></html>", buf.written());
     try testing.expectEqual("UTF-16LE", frame.charset);
+}
+
+test "Frame: other text types render as text" {
+    const replaced = "<pre>{\"a\":\"caf\u{FFFD} &amp; &lt;b&gt;\"}</pre>";
+    const cases = .{
+        // Chrome shows text/* and application/*+json as text.
+        .{ "api", replaced },
+        .{ "problem", replaced },
+        .{ "yaml", replaced },
+        .{ "python", "<pre>{\"a\":\"café &amp; &lt;b&gt;\"}</pre>" },
+        // Chrome downloads these.
+        .{ "csv", "" },
+        .{ "pdf", "" },
+    };
+    inline for (cases) |case| {
+        var page = try testing.pageTest("typed/" ++ case[0], .{});
+        defer page.close();
+
+        const frame = page.frame().?;
+        var buf = std.Io.Writer.Allocating.init(testing.allocator);
+        defer buf.deinit();
+        try @import("dump.zig").root(frame.document, .{}, &buf.writer, frame);
+        try testing.expectEqual("<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body>" ++ case[1] ++ "</body></html>", buf.written());
+    }
 }
 
 test "Frame: scriptAddedCallback does not run a module when termination is pending" {

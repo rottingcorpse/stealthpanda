@@ -220,6 +220,9 @@ robots: RobotsGate,
 cors: CorsGate,
 url_blocklist: ?UrlBlocklist,
 
+// Force every page request to fail as if there were no network
+offline: bool = false,
+
 pub fn init(self: *Client, app: *lp.App) !void {
     const config = app.config;
     const allocator = app.allocator;
@@ -229,19 +232,7 @@ pub fn init(self: *Client, app: *lp.App) !void {
 
     const http_proxy = config.httpProxy();
 
-    var url_blocklist: ?UrlBlocklist = null;
-    if (config.blockedUrlPatterns()) |initial_patterns| {
-        var patterns: std.ArrayList([]const u8) = .empty;
-        defer patterns.deinit(allocator);
-
-        var it = initial_patterns;
-        while (it.next()) |pattern| {
-            if (pattern.len > 0) try patterns.append(allocator, pattern);
-        }
-        if (patterns.items.len > 0) {
-            url_blocklist = try UrlBlocklist.init(allocator, patterns.items);
-        }
-    }
+    var url_blocklist = try configUrlBlocklist(allocator, config);
     errdefer if (url_blocklist) |*blocklist| blocklist.deinit();
 
     const network = &app.network;
@@ -433,6 +424,25 @@ pub fn setBlockedUrlPatterns(self: *Client, patterns: []const BlockPattern) !voi
 
     self.clearUrlBlocklist();
     self.url_blocklist = replacement;
+}
+
+/// Back to the `--block-urls` patterns, dropping any set over CDP.
+pub fn resetBlockedUrls(self: *Client) !void {
+    const replacement = try configUrlBlocklist(self.allocator, self.network.config);
+    self.clearUrlBlocklist();
+    self.url_blocklist = replacement;
+}
+
+fn configUrlBlocklist(allocator: Allocator, config: *const lp.Config) !?UrlBlocklist {
+    var it = config.blockedUrlPatterns() orelse return null;
+    var patterns: std.ArrayList([]const u8) = .empty;
+    defer patterns.deinit(allocator);
+
+    while (it.next()) |pattern| {
+        if (pattern.len > 0) try patterns.append(allocator, pattern);
+    }
+    if (patterns.items.len == 0) return null;
+    return try UrlBlocklist.init(allocator, patterns.items);
 }
 
 fn clearUrlBlocklist(self: *Client) void {
@@ -1192,6 +1202,10 @@ fn pipeline(self: *Client, transfer: *Transfer, from: SubmitFrom) !void {
             if (self.isUrlBlocked(transfer)) {
                 log.info(.http, "blocked url", .{ .url = transfer.req.url });
                 return transfer.failAsync(error.UrlBlocked);
+            }
+
+            if (self.offline and transfer.req.internal == false) {
+                return transfer.failAsync(error.InternetDisconnected);
             }
 
             // Internal transfers (robots.txt, the CORS preflight fetch) are

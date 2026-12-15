@@ -444,6 +444,10 @@ fn dispatchCommand(command: *Command, method: []const u8) !void {
             asUint(u72, "Inspector") => return @import("domains/inspector.zig").processMessage(command),
             else => {},
         },
+        10 => switch (@as(u80, @bitCast(domain[0..10].*))) {
+            asUint(u80, "DOMStorage") => return @import("domains/dom_storage.zig").processMessage(command),
+            else => {},
+        },
         11 => switch (@as(u88, @bitCast(domain[0..11].*))) {
             asUint(u88, "Performance") => return @import("domains/performance.zig").processMessage(command),
             else => {},
@@ -642,6 +646,7 @@ pub const BrowserContext = struct {
 
     http_proxy_changed: bool = false,
     user_agent_changed: bool = false,
+    blocked_urls_changed: bool = false,
 
     download_session_id: ?[]const u8 = null,
 
@@ -683,6 +688,7 @@ pub const BrowserContext = struct {
 
         try notification.register(.frame_remove, self, onFrameRemove);
         try notification.register(.frame_created, self, onFrameCreated);
+        try notification.register(.popup_opened, self, onPopupOpened);
         try notification.register(.frame_navigate, self, onFrameNavigate);
         try notification.register(.frame_navigated, self, onFrameNavigated);
         try notification.register(.frame_navigated_within_document, self, onFrameNavigatedWithinDocument);
@@ -742,6 +748,13 @@ pub const BrowserContext = struct {
             browser.http_client.clearUserAgentOverride();
         }
         browser.http_client.clearAcceptLanguageOverride();
+        browser.http_client.offline = false;
+        browser.http_client.disableCache(false);
+        if (self.blocked_urls_changed) {
+            browser.http_client.resetBlockedUrls() catch |err| {
+                log.warn(.http, "resetBlockedUrls", .{ .err = err });
+            };
+        }
         browser.clearPermissions();
     }
 
@@ -808,17 +821,30 @@ pub const BrowserContext = struct {
         const self: *BrowserContext = @ptrCast(@alignCast(ctx));
         const target = self.findTargetByRootFrameId(event.frame_id) orelse return;
         @import("domains/page.zig").frameRemove(target);
-        if (event.closing and target.target_id == null and !target.closing) {
-            // A popup's target, never reported (see onFrameCreated): nothing
-            // else would free it. A reported one is freed by closeTarget.
-            self.removeTarget(target);
+        if (event.closing and !target.closing) {
+            // Closed by its page's script (window.close), or with its opener:
+            // not through closeTarget, which would free it.
+            defer self.removeTarget(target);
+            try target.destroyed();
         }
+    }
+
+    fn onPopupOpened(ctx: *anyopaque, event: *const Notification.PopupOpened) !void {
+        const self: *BrowserContext = @ptrCast(@alignCast(ctx));
+        const target = self.findTargetByRootFrameId(event.popup._frame_id) orelse return;
+        const toFrameId = @import("id.zig").toFrameId;
+        target.target_id = toFrameId(event.popup._frame_id);
+        if (self.targetForFrame(event.opener._frame_id)) |opener| {
+            target.opener_id = opener.target_id;
+        }
+        target.opener_frame_id = toFrameId(event.opener._frame_id);
+        return @import("domains/target.zig").popupOpened(target);
     }
 
     // A new top-level Page, or the replacement of one after a root
     // navigation (same frame id). A new page binds the target created for
-    // it (Target.createTarget) or, created another way, gets its own,
-    // reported on Target.setAutoAttach.
+    // it (Target.createTarget) or, created another way, gets its own:
+    // reported when it's a popup (onPopupOpened), else on Target.setAutoAttach.
     fn onFrameCreated(ctx: *anyopaque, frame: *Frame) !void {
         const self: *BrowserContext = @ptrCast(@alignCast(ctx));
         const target = self.findTargetByRootFrameId(frame._frame_id) orelse blk: {

@@ -627,7 +627,8 @@ pub fn reportException(self: *Window, thrown: js.Thrown, frame: *Frame) !void {
 pub fn notifyExceptionThrown(err: js.Value, location: js.Value.ErrorLocation, kind: @FieldType(Notification.ExceptionThrown, "kind"), frame: *Frame) void {
     frame._session.notification.dispatch(.exception_thrown, &.{
         .frame_id = frame._frame_id,
-        .timestamp = lp.datetime.timestamp(.boot),
+        // Runtime.Timestamp: milliseconds since the epoch.
+        .timestamp = lp.datetime.milliTimestamp(.real),
         .value = err,
         .location = location,
         .kind = kind,
@@ -748,6 +749,21 @@ pub fn close(self: *Window) void {
     // freeing workers), but, for now, we don't have the infrastructure to do
     // this safely so the Page's group tears it down.
     frame._session.closePopup(page) catch @panic("OOM");
+}
+
+// Fires `offline` or `online` at the frame's window, synchronously:
+// navigator.onLine changed (see Session.setOffline). Nothing for a window that
+// was closed or removed.
+pub fn fireOnlineChange(frame: *Frame, offline: bool) !void {
+    if (frame.window._closed) {
+        return;
+    }
+    const target = frame.window.asEventTarget();
+    const name = if (offline) "offline" else "online";
+    if (frame._event_manager.hasDirectListeners(target, name)) {
+        const event = try Event.initTrusted(.wrap(name), .{}, frame.page);
+        try frame._event_manager.dispatchDirect(target, event, .{ .context = "online change" });
+    }
 }
 
 pub fn focus(_: *Window) void {}

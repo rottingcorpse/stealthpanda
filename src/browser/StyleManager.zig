@@ -206,6 +206,11 @@ next_doc_order: u32 = 1,
 // When true, rules need to be rebuilt
 dirty: bool = false,
 
+// The media queries the rules were built with (@media preludes, a sheet's
+// owner's media attribute), and whether each matched: a viewport change that
+// flips one rebuilds them (see viewportChanged).
+media_results: std.StringHashMapUnmanaged(bool) = .empty,
+
 // A rule's selector reads the style attribute, so any inline style write can
 // change what it matches.
 reads_style_attribute: bool = false,
@@ -288,6 +293,28 @@ height_cut: bool = false,
 // The sheet that emitted the highest document order. A rule appended to it,
 // or to a later sheet, stays last in cascade order.
 last_rule_sheet: ?*CSSStyleSheet = null,
+
+// New sheets after last_rule_sheet, in cascade order, whose rules the next
+// sync adds without a rebuild (see sheetAdded)
+pending_sheets: std.ArrayList(*CSSStyleSheet) = .empty,
+
+// A rebuild ran: until then sheetAdded has nothing to add on top of
+rebuilt: bool = false,
+
+// The doc order last_rule_sheet's rules start at. Rules of the document's
+// trees at or past it are all its own (see sheetReplacing).
+last_rule_start: u32 = 0,
+
+// Set by sheetReplacing: the next sync drops the rules from this doc order on,
+// then adds the sheet's again from pending_sheets
+truncate_from: ?u32 = null,
+
+// The rules sheetReplacing truncates since the last rebuild
+reindexes: u8 = 0,
+
+// Rules a sheet replaced but the index can still point into: selectors borrow
+// their text. Freed at the next rebuild, which resets all that.
+retired: std.ArrayList(RuleStore.Entry) = .empty,
 
 pub fn init(frame: *Frame) !StyleManager {
     const arena = try frame.getArena(.medium, "StyleManager");
@@ -463,7 +490,17 @@ fn Records(comptime T: type) type {
 
 pub fn deinit(self: *StyleManager) void {
     self.cascade.kept.deinit();
+    self.freeRetired();
+    self.retired.deinit(self.frame.page_group.recycling);
     self.arena.release();
+}
+
+fn freeRetired(self: *StyleManager) void {
+    const allocator = self.frame.page_group.recycling;
+    for (self.retired.items) |*entry| {
+        entry.deinitAll(allocator);
+    }
+    self.retired.clearRetainingCapacity();
 }
 
 // StyleManager methods should always be invoked on the StyleManager of the
@@ -547,7 +584,7 @@ fn addStoredRules(self: *StyleManager, build_arena: Allocator, store: *const Rul
 fn applyMediaRule(self: *StyleManager, build_arena: Allocator, entry: *const RuleStore.Entry, depth: u8, layer: u16, nest: ?[]const u8) Allocator.Error!void {
     // Without a block, it's nothing
     const children = entry._children orelse return;
-    if (MediaQuery.matches(CssParser.atRulePrelude(entry.text()), self.frame.page.getViewport()) == false) {
+    if (try self.mediaMatches(CssParser.atRulePrelude(entry.text())) == false) {
         return;
     }
     try self.applyGroupRules(build_arena, entry, children, depth + 1, layer, nest);
@@ -836,8 +873,7 @@ fn finalizeLayerRanks(self: *StyleManager, build_arena: Allocator) Allocator.Err
 /// The rank finalizeLayerRanks still has to stamp for a packed priority, via
 /// its doc_order: 0 for an unlayered rule, which packed its rank at creation.
 fn layerRank(self: *const StyleManager, priority: u64) u64 {
-    const doc_order: u32 = @as(u21, @truncate(priority));
-    const layer = self.rule_layers.items[doc_order - 1];
+    const layer = self.rule_layers.items[docOrder(priority) - 1];
     if (layer == NO_LAYER) {
         return 0;
     }
@@ -1127,11 +1163,12 @@ pub fn pseudoClassAttributes(pseudo: Selector.PseudoClass) []const []const u8 {
 
 /// Attributes the engine reads whatever the rules: class and id selectors,
 /// inline style, the UA hidden-element rules (matchesUaDisplayNoneRule),
-/// img/iframe sizes (Element.getElementAxis) and SVG's font-size presentation
-/// attribute (computedFontSizeAt).
+/// img/iframe sizes (Element.getElementAxis), SVG's font-size presentation
+/// attribute (computedFontSizeAt) and a <br>'s clear (Geometry.finish).
 const always_read = std.StaticStringMapWithEql(void, std.static_string_map.eqlAsciiIgnoreCase).initComptime(.{
     .{"class"}, .{"id"},      .{"style"}, .{"hidden"}, .{"type"},
     .{"open"},  .{"popover"}, .{"width"}, .{"height"}, .{"font-size"},
+    .{"clear"},
     .{"size"}, .{"cols"}, .{"rows"}, // all 3 are used for a control's natural size
 });
 
@@ -1176,7 +1213,7 @@ pub const fill_check = struct {
 
 /// Whether writing attribute `name` can change what a memo holds
 pub fn readsAttribute(self: *const StyleManager, name: []const u8) bool {
-    if (self.dirty) {
+    if (self.rulesPending()) {
         // doesn't matter, we're rebuilding anyways.
         return true;
     }
@@ -1640,7 +1677,7 @@ pub fn detachedChanged(self: *StyleManager, node: *Node) bool {
     self.origin_memo = null;
     self.shift_memo = null;
     self.markQueriesStale();
-    if (self.dirty) {
+    if (self.rulesPending()) {
         return true;
     }
     var memos: Memos = .empty;
@@ -1876,7 +1913,7 @@ fn collectCompoundClassReach(self: *StyleManager, compound: Selector.Compound, r
 /// Returns false when that's everything: the caller reports a full style change.
 pub fn classChanged(self: *StyleManager, el: *Element, old: ?[]const u8, new: ?[]const u8) bool {
     self.assertOwns(el);
-    if (self.dirty) {
+    if (self.rulesPending()) {
         // the rebuild resets every memo
         return true;
     }
@@ -2212,7 +2249,7 @@ fn classAttributeMatchChanged(self: *const StyleManager, el: *const Element, old
 /// on the elements that flip. Returns false when that's everything: the caller
 /// reports a full style change.
 pub fn focusChanged(self: *StyleManager, old: ?*Element, new: ?*Element) bool {
-    if (self.dirty) {
+    if (self.rulesPending()) {
         // the rebuild resets every memo
         return true;
     }
@@ -2277,7 +2314,7 @@ pub fn focusChanged(self: *StyleManager, old: ?*Element, new: ?*Element) bool {
 // of the two targets stay hovered. Bound the scratch space and fall back
 // to the full stamp when many matching ancestors change together.
 pub fn hoverChanged(self: *StyleManager, old: *Element, new: *Element) bool {
-    if (self.dirty or self.hover.full or self.frame.page_group.element_shadow_roots.count() != 0) return false;
+    if (self.rulesPending() or self.hover.full or self.frame.page_group.element_shadow_roots.count() != 0) return false;
     var roots: [16]*Node = undefined;
     var count: usize = 0;
     var sizes = false;
@@ -2353,7 +2390,7 @@ pub const TreeChange = enum { inserted, removed };
 /// memos are empty. Once a script has read styles or boxes mid-parse, each
 /// insert drops what it can change, like a script's own insert.
 pub fn parserInserted(self: *StyleManager, parent: *Node, child: *Node) bool {
-    if (self.dirty) {
+    if (self.rulesPending()) {
         return false;
     }
     self.markQueriesStale();
@@ -2393,7 +2430,7 @@ pub fn parserInserted(self: *StyleManager, parent: *Node, child: *Node) bool {
 /// change. Returns false if treeChanged wasn't able to prune only the tree, in
 /// which case the caller should report a full style change.
 pub fn treeChanged(self: *StyleManager, parent: *Node, child: *Node, previous: ?*Node, next: ?*Node, op: TreeChange) bool {
-    if (self.dirty) {
+    if (self.rulesPending()) {
         // doesn't matter, a rebuild is needed anyways.
         self.bumpLayout();
         return true;
@@ -2449,10 +2486,10 @@ pub fn treeChanged(self: *StyleManager, parent: *Node, child: *Node, previous: ?
         if (op == .inserted and self.dropSubtree(child, memos, &budget) == false) {
             return false;
         }
-    } else if (root != parent or (if (child.is(Element)) |el| self.readsAllSiblings(el, previous, next) else false)) {
+    } else if (root != parent or (if (child.is(Element)) |el| self.readsAllSiblings(el, previous, next) or movesClosedDetailsSummary(parent, el) else false)) {
         // Widened (a :has() anchor, a form), or a match reads every sibling
-        // and there are some: everything under root, which batching can skip
-        // next time
+        // and there are some, or a closed details' first summary can change:
+        // everything under root, which batching can skip next time
         if (op == .removed and self.dropSubtree(child, memos, &budget) == false) {
             return false;
         }
@@ -3107,7 +3144,7 @@ pub fn inlineStyleWritten(self: *StyleManager, el: *Element, id: properties.Id) 
     if (el.asNode().isConnected() == false) {
         return self.detachedChanged(el.asNode());
     }
-    if (self.dirty or self.reads_style_attribute) {
+    if (self.rulesPending() or self.reads_style_attribute) {
         return false;
     }
     if (@backingInt(id) >= properties.known_count) {
@@ -3150,7 +3187,7 @@ fn insetOnlyMoves(self: *StyleManager, el: *Element, id: properties.Id) bool {
 /// scoped: the caller reports a full style change.
 pub fn styleAttributeChanged(self: *StyleManager, el: *Element, old: ?[]const u8, new: ?[]const u8) bool {
     self.assertOwns(el);
-    if (self.dirty or self.reads_style_attribute) {
+    if (self.rulesPending() or self.reads_style_attribute) {
         return false;
     }
     var reach: Memos = .empty;
@@ -3375,6 +3412,21 @@ fn knownId(name: []const u8) ?properties.Id {
 /// Every box is sized against the viewport, so nothing laid out is kept.
 pub fn viewportChanged(self: *StyleManager) void {
     self.bumpLayout();
+    // The rules were built for the old viewport's media queries
+    if (!self.dirty and self.mediaFlipped()) {
+        self.sheetModified();
+    }
+}
+
+fn mediaFlipped(self: *const StyleManager) bool {
+    const viewport = self.frame.page.getViewport();
+    var it = self.media_results.iterator();
+    while (it.next()) |e| {
+        if (MediaQuery.matches(e.key_ptr.*, viewport) != e.value_ptr.*) {
+            return true;
+        }
+    }
+    return false;
 }
 
 const query_affecting_memos: Memos = .initMany(&.{ .layout, .heights, .geometry, .container });
@@ -3790,6 +3842,187 @@ pub fn sheetModified(self: *StyleManager) void {
     Frame.css_animations.documentChanged(self.frame);
 }
 
+/// A new sheet joined the document's list. Following every sheet that added
+/// a rule, its rules come last in cascade order: the next sync adds them on
+/// top of the others, as a rebuild would. Anything else rebuilds.
+pub fn sheetAdded(self: *StyleManager, sheet: *CSSStyleSheet) void {
+    if (self.dirty or !self.rebuilt or !self.sheetAppendable(sheet)) {
+        return self.sheetModified();
+    }
+    self.queueSheet(sheet) catch self.sheetModified();
+}
+
+/// Every rule of `sheet` is about to be replaced (replaceSync, a <style>'s
+/// new text). When its rules are last in document order, the next sync drops them
+/// and adds the new ones: true, and the sheet hands its old rules to retire
+/// instead of freeing them. Anything else rebuilds.
+pub fn sheetReplacing(self: *StyleManager, sheet: *CSSStyleSheet) bool {
+    if (self.dirty) {
+        self.sheetModified();
+        return false;
+    }
+    if (std.mem.findScalar(*CSSStyleSheet, self.pending_sheets.items, sheet) != null) {
+        // Its rules aren't in the index yet: they can go. Its pending add
+        // reads the new ones.
+        return false;
+    }
+    if (!self.reindexable(sheet)) {
+        self.sheetModified();
+        return false;
+    }
+    self.queueSheet(sheet) catch {
+        self.sheetModified();
+        return false;
+    };
+    if (sheet == self.last_rule_sheet) {
+        // A sheet after it added no rule: nothing to drop
+        self.truncate_from = self.last_rule_start;
+    }
+    self.reindexes += 1;
+    return true;
+}
+
+const MAX_REINDEXES = 32;
+
+fn reindexable(self: *const StyleManager, sheet: *CSSStyleSheet) bool {
+    if (!self.rebuilt or self.pending_sheets.items.len != 0 or !self.lastInCascade(sheet)) {
+        return false;
+    }
+    // Each one grows the arena and the retired rules
+    if (self.reindexes >= MAX_REINDEXES) {
+        return false;
+    }
+    // Doc orders aren't reused: past half, a rebuild renumbers before they saturate
+    if (self.next_doc_order >= MAX_DOC_ORDER / 2) {
+        return false;
+    }
+    // Neither has a way to take a sheet's own out: keyframes are by name and
+    // the cascade's sources aren't by doc order
+    if (self.animationsEnabled() or self.frame._session.experimental_features.computedstyle) {
+        return false;
+    }
+    if (sheet._owner_node != null) {
+        return true;
+    }
+    // Adopted once, by the document alone: a second adoption has its rules
+    // elsewhere too
+    return sheet._adoptions == 1 and self.frame.document._adopted_style_sheets.count(sheet) == 1;
+}
+
+/// Keeps a rule that sheetReplacing accepted until the next rebuild. False
+/// when it can't, after making that rebuild come first: the caller frees it.
+pub fn retire(self: *StyleManager, entry: RuleStore.Entry) bool {
+    self.retired.append(self.frame.page_group.recycling, entry) catch {
+        self.sheetModified();
+        return false;
+    };
+    return true;
+}
+
+fn queueSheet(self: *StyleManager, sheet: *CSSStyleSheet) !void {
+    try self.pending_sheets.append(self.arena.allocator(), sheet);
+    self.unsynced = true;
+    self.keyframes_mentioned = null;
+    Frame.change.rulesChanged(self.frame);
+    Frame.css_animations.documentChanged(self.frame);
+}
+
+// The next read changes the rules: a rebuild, or pending sheets. Either way
+// sheetModified or sheetAdded moved style_version, so no memo is fresh until
+// then and there's nothing to invalidate precisely.
+fn rulesPending(self: *const StyleManager) bool {
+    return self.dirty or self.pending_sheets.items.len != 0;
+}
+
+fn sheetAppendable(self: *const StyleManager, sheet: *CSSStyleSheet) bool {
+    const last = self.pending_sheets.getLastOrNull() orelse self.last_rule_sheet;
+    if (sheet == last) {
+        // already in the cascade, or about to be
+        return false;
+    }
+    const sheets = self.frame.document._style_sheets orelse return false;
+    var past_last = last == null;
+    for (sheets._sheets.items) |s| {
+        if (s == last) {
+            past_last = true;
+        }
+        if (s == sheet) {
+            return past_last;
+        }
+    }
+    // Not the document's (a shadow tree's), or `last` is an adopted sheet,
+    // which follows every listed one
+    return false;
+}
+
+// The sheets sheetAdded and sheetReplacing queued, in document order, after
+// truncate_from's rules go. One with a layer rebuilds: ranks are only known
+// once every layer is.
+fn addPendingSheets(self: *StyleManager) !void {
+    errdefer self.dirty = true;
+    const pending = self.pending_sheets.items;
+    defer self.pending_sheets.clearRetainingCapacity();
+
+    for (pending) |sheet| {
+        if (!self.sheetApplies(sheet)) {
+            continue;
+        }
+        try sheet.ensureParsed(self.frame);
+        if (storeHasLayer(&sheet._store, 0)) {
+            return self.rebuild();
+        }
+    }
+
+    if (self.truncate_from) |cut| {
+        self.truncate_from = null;
+        self.truncateRules(cut);
+    }
+
+    const build_arena = try self.frame.getArena(.medium, "StyleManager.addPendingSheets");
+    defer build_arena.release();
+    for (pending) |sheet| {
+        try self.addDocumentSheet(build_arena.allocator(), sheet);
+    }
+}
+
+// A sheet in the document's cascade, not a tree's
+fn addDocumentSheet(self: *StyleManager, build_arena: Allocator, sheet: *CSSStyleSheet) !void {
+    const start = self.next_doc_order;
+    if (try self.parseSheetIfApplies(build_arena, sheet)) {
+        self.last_rule_sheet = sheet;
+        self.last_rule_start = start;
+    }
+}
+
+// Drops the document's rules from doc order `cut` on: last_rule_sheet's
+fn truncateRules(self: *StyleManager, cut: u32) void {
+    inline for (group_fields) |field| {
+        @field(self, field).truncate(cut);
+    }
+    var it = self.lazy_rules.valueIterator();
+    while (it.next()) |rules| {
+        rules.truncate(cut);
+    }
+}
+
+// As deep as addStoredRules reads
+fn storeHasLayer(store: *const RuleStore, depth: u8) bool {
+    if (depth >= MAX_AT_RULE_NESTING) {
+        return false;
+    }
+    for (store.entries()) |*entry| {
+        if (entry._kind == .layer) {
+            return true;
+        }
+        if (entry._children) |children| {
+            if (storeHasLayer(children, depth + 1)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 /// Rebuilds the rule list from all document stylesheets.
 /// Called lazily when dirty flag is set and rules are needed.
 fn rebuildIfDirty(self: *StyleManager) !void {
@@ -3802,6 +4035,8 @@ fn rebuildIfDirty(self: *StyleManager) !void {
 noinline fn sync(self: *StyleManager) !void {
     if (self.dirty) {
         try self.rebuild();
+    } else if (self.pending_sheets.items.len != 0) {
+        try self.addPendingSheets();
     }
     self.unsynced = false;
     if (self.queries_stale) {
@@ -3824,6 +4059,7 @@ fn rebuild(self: *StyleManager) !void {
 
     self.dirty = false;
     errdefer self.dirty = true;
+    self.rebuilt = true;
     self.reads_style_attribute = false;
     self.reads_form = false;
     self.reads_default = false;
@@ -3863,6 +4099,12 @@ fn rebuild(self: *StyleManager) !void {
     self.next_doc_order = 1;
     self.rule_layers = .empty;
     self.last_rule_sheet = null;
+    // the rebuild reads them with the rest
+    self.pending_sheets = .empty;
+    self.truncate_from = null;
+    self.reindexes = 0;
+    // nothing points into them now
+    self.freeRetired();
 
     const arena = self.arena.allocator();
 
@@ -3883,6 +4125,7 @@ fn rebuild(self: *StyleManager) !void {
     self.current_base = 0;
     self.querying = .empty;
     self.query_results = .empty;
+    self.media_results = .empty;
     self.queries_stale = false;
     self.last_container_match = null;
     self.attribute_names = .empty;
@@ -3892,15 +4135,11 @@ fn rebuild(self: *StyleManager) !void {
     self.tree_ids = .empty;
     if (self.frame.document._style_sheets) |sheets| {
         for (sheets._sheets.items) |sheet| {
-            if (try self.parseSheetIfApplies(build_arena.allocator(), sheet)) {
-                self.last_rule_sheet = sheet;
-            }
+            try self.addDocumentSheet(build_arena.allocator(), sheet);
         }
     }
     for (self.frame.document._adopted_style_sheets.items()) |sheet| {
-        if (try self.parseSheetIfApplies(build_arena.allocator(), sheet)) {
-            self.last_rule_sheet = sheet;
-        }
+        try self.addDocumentSheet(build_arena.allocator(), sheet);
     }
 
     // Trees with the same rules share them: a component's <style>, copied
@@ -3964,8 +4203,27 @@ fn treeSheets(build_arena: Allocator, shadow: *const ShadowRoot) ![]const *CSSSt
     return std.mem.concat(build_arena, *CSSStyleSheet, &.{ own, adopted });
 }
 
+/// Whether `query` matches the viewport, remembered for viewportChanged.
+fn mediaMatches(self: *StyleManager, query: []const u8) Allocator.Error!bool {
+    if (self.media_results.get(query)) |holds| {
+        return holds;
+    }
+    const holds = MediaQuery.matches(query, self.frame.page.getViewport());
+    const arena = self.arena.allocator();
+    try self.media_results.put(arena, try arena.dupe(u8, query), holds);
+    return holds;
+}
+
 // Whether the sheet added a rule
 fn parseSheetIfApplies(self: *StyleManager, build_arena: Allocator, sheet: *CSSStyleSheet) !bool {
+    // Its owner's media attribute too: a sheet comes in or goes with the viewport
+    if (!sheet._disabled) {
+        if (sheet._owner_node) |owner| {
+            if (owner.getAttributeSafe(comptime .wrap("media"))) |media| {
+                _ = try self.mediaMatches(media);
+            }
+        }
+    }
     if (!self.sheetApplies(sheet)) {
         return false;
     }
@@ -5439,6 +5697,8 @@ pub const FlowRole = enum {
     line,
     // beside the floats before it, out of the line (layout.Flow)
     float,
+    // a <br>: ends its line, the next box starts the next one
+    line_break,
 };
 
 pub fn flowRole(self: *StyleManager, el: *Element) FlowRole {
@@ -5456,7 +5716,8 @@ pub fn flowRole(self: *StyleManager, el: *Element) FlowRole {
     }
     return switch (visibility.box) {
         .block_level, .table, .table_row, .table_row_group => .block,
-        .inline_level, .atomic_inline, .contents, .table_cell => .line,
+        .inline_level => if (visibility.line_break) .line_break else .line,
+        .atomic_inline, .contents, .table_cell => .line,
     };
 }
 
@@ -6438,6 +6699,16 @@ fn Group(comptime Spec: type) type {
                 }
             }
 
+            // An emptied list keeps its key: no rule in it matches
+            fn truncate(self: *Buckets, cut: u32) void {
+                inline for (.{ &self.id, &self.class, &self.tag }) |map| {
+                    var it = map.valueIterator();
+                    while (it.next()) |rules| {
+                        truncateRuleList(rules, cut);
+                    }
+                }
+            }
+
             // Checks the rules filed under `keyed`'s id, classes and tag
             // against `el`: the same element, or its parent.
             fn apply(self: *const Buckets, keyed: *Element, p: *Cascaded, priorities: *Priorities(Declared), el: *Element, has: *ElementHas, ctx: SelectorList.Context, frame: *Frame) void {
@@ -6482,6 +6753,12 @@ fn Group(comptime Spec: type) type {
                 stampRuleList(sm, &self.other_rules);
                 self.parent.stamp(sm);
                 self.subject.stamp(sm);
+            }
+
+            fn truncate(self: *Rules, cut: u32) void {
+                truncateRuleList(&self.other_rules, cut);
+                self.parent.truncate(cut);
+                self.subject.truncate(cut);
             }
 
             // The rules of `ctx`'s tree that can match el
@@ -6593,6 +6870,22 @@ fn Group(comptime Spec: type) type {
             for (rules.items(.priority)) |*priority| {
                 priority.* |= sm.layerRank(priority.*) << RANK_SHIFT;
             }
+        }
+
+        // Drops the document's rules from doc order `cut` on. Its trees' are
+        // in their own lists.
+        fn truncate(self: *Self, cut: u32) void {
+            self.document.truncate(cut);
+        }
+
+        // A list holds its rules in doc order: those from `cut` on are its tail
+        fn truncateRuleList(rules: *RuleList, cut: u32) void {
+            const priorities = rules.items(.priority);
+            var len = rules.len;
+            while (len > 0 and docOrder(priorities[len - 1]) >= cut) {
+                len -= 1;
+            }
+            rules.shrinkRetainingCapacity(len);
         }
 
         fn ownProps(self: *Self, allocator: Allocator, el: *Element, frame: *Frame) Computed {
@@ -6919,10 +7212,26 @@ pub fn neverRendered(el: *Element) bool {
     return el.getTag() == .noscript or inClosedDetails(el);
 }
 
+/// Whether getComputedStyle reports none for an element neverRendered hides
+/// and no author rule styles. A <noscript> does. A closed <details>' content
+/// keeps its own display unless the UA hides it anyway: Chrome hides that
+/// content with ::details-content, not with its display.
+pub fn neverRenderedReportsNone(el: *Element, frame: *Frame) bool {
+    return el.getTag() == .noscript or matchesUaDisplayNoneRule(el, frame);
+}
+
 /// A child of a closed <details> other than its summary.
 fn inClosedDetails(el: *Element) bool {
-    if (el.getTag() == .summary) return false;
     const parent = el.parentElement() orelse return false;
+    const details = parent.is(Element.Html.Details) orelse return false;
+    if (!details.isClosed()) return false;
+    return el.getTag() != .summary or details.summary() != el;
+}
+
+/// A <summary> entering or leaving a closed <details>: it can make another
+/// summary the first, which inClosedDetails reads.
+fn movesClosedDetailsSummary(parent: *Node, child: *Element) bool {
+    if (child.getTag() != .summary) return false;
     const details = parent.is(Element.Html.Details) orelse return false;
     return details.isClosed();
 }
@@ -6956,7 +7265,7 @@ fn matchesUaDisplayNoneRule(el: *Element, frame: *Frame) bool {
         return true;
     }
 
-    // details:not([open]) > *:not(summary) { display: none } is neverRendered,
+    // A closed details' content, all but its first summary, is neverRendered,
     // which beats an author display too
     return false;
 }
@@ -7019,6 +7328,15 @@ pub fn ruleInserted(self: *StyleManager, sheet: *CSSStyleSheet, index: u32) void
         // The pending rebuild reads the sheet's rules and picks it up.
         return;
     }
+    if (self.pending_sheets.items.len != 0) {
+        if (std.mem.findScalar(*CSSStyleSheet, self.pending_sheets.items, sheet) != null) {
+            // Its pending add reads every rule it has by then
+            return;
+        }
+        // Added now, a rule of a sheet after them would number ahead of
+        // their rules
+        return self.sheetModified();
+    }
     const entry = &sheet._store.entries()[index];
     // A rule with nested rules takes the rebuild path, which adds them.
     if (entry._kind != .style or entry._children != null or !self.appendable(sheet, index)) {
@@ -7028,8 +7346,9 @@ pub fn ruleInserted(self: *StyleManager, sheet: *CSSStyleSheet, index: u32) void
     const animations = self.animationRuleCount();
     self.current_base = self.sheetBase(sheet) catch return self.sheetModified();
     const changed = self.addStoredRule(entry, entry.text(), NO_LAYER) catch return self.sheetModified();
-    if (self.next_doc_order != before) {
+    if (self.next_doc_order != before and sheet != self.last_rule_sheet) {
         self.last_rule_sheet = sheet;
+        self.last_rule_start = before;
     }
     if (self.animationRuleCount() != animations) {
         Frame.css_animations.documentChanged(self.frame);
@@ -7045,6 +7364,12 @@ fn appendable(self: *const StyleManager, sheet: *CSSStyleSheet, index: u32) bool
     if (index + 1 != sheet._store.length()) {
         return false;
     }
+    return self.lastInCascade(sheet);
+}
+
+// Whether `sheet` is last_rule_sheet or one after it, of the document's own
+// sheets then its adopted ones: its rules are last in document order
+fn lastInCascade(self: *const StyleManager, sheet: *CSSStyleSheet) bool {
     const document = self.frame.document;
     const own: []const *CSSStyleSheet = if (document._style_sheets) |sheets| sheets._sheets.items else &.{};
     var past_last = self.last_rule_sheet == null;
@@ -8820,6 +9145,8 @@ const Visibility = struct {
         content_hidden: bool = false,
         // A caption's box is block_level, but content-visibility doesn't apply
         caption: bool = false,
+        // A <br>: a forced line break whatever its display, but none
+        line_break: bool = false,
     };
 
     // What a box's children are to it: a flex or grid container's are its
@@ -8861,7 +9188,10 @@ const Visibility = struct {
         // aren't rendered, but it is
         skips_contents: bool = false,
         in_skipped_contents: bool = false, // An ancestor's skips_contents
-        _: u29 = 0,
+        // A <br> that breaks its line (see FlowRole.line_break): not in a
+        // flex or grid container, whose items are blockified
+        line_break: bool = false,
+        _: u28 = 0,
 
         fn resolve(own: Cascaded, parent: Computed) Computed {
             const inherits = own.keyword == .inherit;
@@ -8870,7 +9200,7 @@ const Visibility = struct {
             const kind = if (own.never_rendered) .none else if (inherits) parent.display else own.display;
             const box = if (inherits) parent.box else own.box;
             const used_box = if (parent.children_are != .none) box.blockified() else box;
-            return .{
+            var computed: Computed = .{
                 .display = kind,
                 .box = used_box,
                 .keyword = own.keyword,
@@ -8897,6 +9227,15 @@ const Visibility = struct {
                 .skips_contents = own.content_hidden and kind != .none and skipsContentsOf(used_box, own),
                 .in_skipped_contents = parent.skips_contents or parent.in_skipped_contents,
             };
+            // Chrome ignores a <br>'s display and float, but none: its box
+            // is a break in the line. Kept apart: resolve runs for every
+            // element, few are a <br>.
+            if (own.line_break and kind != .none and parent.children_are == .none) {
+                computed.line_break = true;
+                computed.box = .inline_level;
+                computed.floated = false;
+            }
+            return computed;
         }
 
         // The boxes content-visibility applies to. Not a table, a table's row
@@ -8932,6 +9271,7 @@ const Visibility = struct {
             p.content_hidden = true;
         }
         p.caption = p.keyword == .table_caption or (p.keyword == .ua and el.getTag() == .caption);
+        p.line_break = el.getTag() == .br;
         // `revert` is the UA's value, as if nothing declared one
         p.author_display = p.keyword != .ua;
         p.display = p.keyword.display();
@@ -9360,6 +9700,12 @@ const Geometry = struct {
                 if (width > 0 and height > 0) {
                     p.aspect_ratio = .{ .width = width, .height = height };
                 }
+            },
+            .br => if (priorities.get(.clear_left) == 0) {
+                const value = el.getAttributeSafe(comptime .wrap("clear")) orelse return;
+                const both = std.ascii.eqlIgnoreCase(value, "all") or std.ascii.eqlIgnoreCase(value, "both");
+                p.clear_left = both or std.ascii.eqlIgnoreCase(value, "left");
+                p.clear_right = both or std.ascii.eqlIgnoreCase(value, "right");
             },
             else => {},
         }
@@ -10347,6 +10693,23 @@ const LazyRules = struct {
             rule.priority |= sm.layerRank(rule.priority) << RANK_SHIFT;
         }
     }
+
+    // Drops the document's rules from doc order `cut` on. Its trees' rules,
+    // which can come after them, stay.
+    fn truncate(self: *LazyRules, cut: u32) void {
+        var kept: usize = 0;
+        for (self.rules.items) |rule| {
+            if (rule.tree == 0 and docOrder(rule.priority) >= cut) {
+                continue;
+            }
+            self.rules.items[kept] = rule;
+            kept += 1;
+        }
+        if (kept != self.rules.items.len) {
+            self.rules.shrinkRetainingCapacity(kept);
+            self.parsed = null;
+        }
+    }
 };
 
 const ContainerRule = struct {
@@ -10477,6 +10840,10 @@ const CONTEXT_BIT: u64 = 1 << 62;
 
 // - 1 since the INLINE_* sentinels are _always_ higher
 const MAX_DOC_ORDER: u32 = std.math.maxInt(u21) - 1;
+
+fn docOrder(priority: u64) u32 {
+    return @as(u21, @truncate(priority));
+}
 
 const CheckVisibilityOptions = struct {
     check_visibility: bool = false,
@@ -10904,8 +11271,9 @@ pub fn customPropertyId(self: *StyleManager, el: *Element, name: []const u8) ?pr
 }
 
 /// Computed value of custom property `id` on `el`, or null when nothing
-/// declares it. The value is returned as-is, no var substitution
-pub fn customPropertyValue(self: *StyleManager, el: *Element, id: properties.Id) ?[]const u8 {
+/// declares it, or when a var() it uses doesn't resolve. Its var()s are
+/// substituted where it's declared, the value then inherits as is.
+pub fn customPropertyValue(self: *StyleManager, allocator: Allocator, el: *Element, id: properties.Id) ?[]const u8 {
     self.assertOwns(el);
     self.rebuildIfDirty() catch return null;
 
@@ -10919,9 +11287,16 @@ pub fn customPropertyValue(self: *StyleManager, el: *Element, id: properties.Id)
 
     var current: ?*Element = el;
     while (current) |elem| : (current = elem.asNode().flatTreeParentElement(self.frame)) {
-        if (self.lazyWinner(elem, id, rules, null)) |winner| {
+        const winner = self.lazyWinner(elem, id, rules, null) orelse continue;
+        if (Var.in(winner.value) == false) {
             return winner.value;
         }
+        var buf: Var.Buffer = undefined;
+        var out: Var.Out = .{ .buf = &buf };
+        if (self.expandVars(elem, .empty, winner.value, &out, 0) == false) {
+            return null;
+        }
+        return allocator.dupe(u8, buf[0..out.len]) catch null;
     }
     return null;
 }
@@ -11227,7 +11602,7 @@ pub fn hasAnyKeyframes(self: *StyleManager) bool {
 /// False when no sheet can hold keyframes. The animation check asks on every
 /// page: one without keyframes would pay a rebuild nothing else may need.
 fn rebuildForKeyframes(self: *StyleManager) bool {
-    if (self.dirty and !self.sheetsMentionKeyframes()) {
+    if (self.rulesPending() and !self.sheetsMentionKeyframes()) {
         return false;
     }
     self.rebuildIfDirty() catch return false;
@@ -13221,6 +13596,55 @@ test "StyleManager: a viewport change drops the layout" {
     try testing.expectEqual(p, (try doc.hitTestVertical(105, frame)).?);
 }
 
+test "StyleManager: a viewport change applies the @media rules it now matches" {
+    const frame = try testing.createFrame();
+    defer testing.test_session.closeAllPages();
+    const sm = &frame._style_manager;
+    const browser = frame.page.session.browser;
+
+    const doc = frame.document;
+    const html = (try doc.createElement("html", null, frame)).asNode();
+    _ = try doc.asNode().appendChild(html, frame);
+    const body = (try doc.createElement("body", null, frame)).asNode();
+    _ = try html.appendChild(body, frame);
+    try Frame.parse.htmlAsChildren(frame, body, "<div class=\"wide\"></div><div class=\"narrow\"></div><div class=\"sheet\"></div><div class=\"other\"></div>");
+    const wide = body.firstChild().?.as(Element);
+    const narrow = wide.asNode().nextSibling().?.as(Element);
+    const sheet = narrow.asNode().nextSibling().?.as(Element);
+    const other = sheet.asNode().nextSibling().?.as(Element);
+
+    const style = (try doc.createElement("style", null, frame)).as(Element.Html.Style);
+    try style.asNode().setTextContent("@media (max-width: 600px) { .wide { display: none } } @media (min-width: 601px) { .narrow { display: none } } @media print { .other { display: none } }", frame);
+    _ = try body.appendChild(style.asNode(), frame);
+    // A sheet that applies only while its media attribute matches
+    const scoped = (try doc.createElement("style", null, frame)).as(Element.Html.Style);
+    try scoped.asElement().setAttribute(comptime .wrap("media"), .wrap("(max-width: 600px)"), frame);
+    try scoped.asNode().setTextContent(".sheet { display: none }", frame);
+    _ = try body.appendChild(scoped.asNode(), frame);
+
+    browser.setViewportOverride(.{ .width = 1000, .height = 800, .scale = 1 });
+    defer browser.setViewportOverride(null);
+    try testing.expectEqual(false, sm.isHidden(wide, .{}));
+    try testing.expectEqual(true, sm.isHidden(narrow, .{}));
+    try testing.expectEqual(false, sm.isHidden(sheet, .{}));
+
+    browser.setViewportOverride(.{ .width = 500, .height = 800, .scale = 1 });
+    try testing.expectEqual(true, sm.isHidden(wide, .{}));
+    try testing.expectEqual(false, sm.isHidden(narrow, .{}));
+    try testing.expectEqual(true, sm.isHidden(sheet, .{}));
+    try testing.expectEqual(false, sm.isHidden(other, .{}));
+
+    // A change no query notices keeps the rules
+    browser.setViewportOverride(.{ .width = 400, .height = 300, .scale = 1 });
+    try testing.expectEqual(false, sm.dirty);
+    try testing.expectEqual(true, sm.isHidden(wide, .{}));
+
+    browser.setViewportOverride(.{ .width = 1000, .height = 800, .scale = 1 });
+    try testing.expectEqual(false, sm.isHidden(wide, .{}));
+    try testing.expectEqual(true, sm.isHidden(narrow, .{}));
+    try testing.expectEqual(false, sm.isHidden(sheet, .{}));
+}
+
 test "StyleManager: a box sized by its insets follows the viewport" {
     const layout = @import("layout.zig");
     const frame = try testing.createFrame();
@@ -13902,7 +14326,7 @@ test "StyleManager: memo: an inline write drops only the memos that read it" {
     // No memo reads a custom property
     sm.setCacheLayout(div, .box_width, 100);
     try style.setProperty("--offset", "4px", null, frame);
-    try testing.expectString("4px", sm.customPropertyValue(p, sm.customPropertyId(p, "--offset").?).?);
+    try testing.expectString("4px", sm.customPropertyValue(testing.arena_allocator, p, sm.customPropertyId(p, "--offset").?).?);
     try testing.expectEqual(@as(?f64, 100), sm.getCachedLayout(div, .box_width));
 
     // None of it touched another frame's memos
@@ -15130,6 +15554,137 @@ test "StyleManager: ruleInserted: append joins the buckets without a rebuild" {
     _ = try sheet.insertRule("@media (min-width: 1px) { .c { display: block } }", 4, frame);
     try testing.expectEqual(true, sm.dirty);
     try testing.expectEqual(false, sm.isHidden(c, .{}));
+}
+
+test "StyleManager: sheetAdded: a sheet after the others joins without a rebuild" {
+    const frame = try testing.createFrame();
+    defer testing.test_session.closeAllPages();
+    const sm = &frame._style_manager;
+
+    const doc = frame.document;
+    const html = (try doc.createElement("html", null, frame)).asNode();
+    _ = try doc.asNode().appendChild(html, frame);
+    const body = (try doc.createElement("body", null, frame)).asNode();
+    _ = try html.appendChild(body, frame);
+    try Frame.parse.htmlAsChildren(frame, body, "<div class=\"a\"></div><div class=\"b\"></div><div class=\"c\"></div>");
+    const a = body.firstChild().?.as(Element);
+    const b = a.asNode().nextSibling().?.as(Element);
+    const c = b.asNode().nextSibling().?.as(Element);
+
+    const first = (try doc.createElement("style", null, frame)).asNode();
+    try first.setTextContent(".a { display: none }", frame);
+    _ = try body.insertBefore(first, a.asNode(), frame);
+    // Nothing built yet: rebuilds
+    try testing.expectEqual(true, sm.dirty);
+    try testing.expectEqual(true, sm.isHidden(a, .{}));
+
+    // After the first: pending, and its rules win at equal specificity
+    const second = (try doc.createElement("style", null, frame)).asNode();
+    try second.setTextContent(".b { display: none } .a { display: block }", frame);
+    _ = try body.appendChild(second, frame);
+    try testing.expectEqual(false, sm.dirty);
+    try testing.expectEqual(1, sm.pending_sheets.items.len);
+    try testing.expectEqual(false, sm.isHidden(a, .{}));
+    try testing.expectEqual(true, sm.isHidden(b, .{}));
+    try testing.expectEqual(0, sm.pending_sheets.items.len);
+    try testing.expectEqual(false, sm.dirty);
+
+    // Ahead of the others: rebuilds
+    const ahead = (try doc.createElement("style", null, frame)).asNode();
+    try ahead.setTextContent(".c { display: none } .b { display: block }", frame);
+    _ = try body.insertBefore(ahead, first, frame);
+    try testing.expectEqual(true, sm.dirty);
+    try testing.expectEqual(true, sm.isHidden(c, .{}));
+    try testing.expectEqual(true, sm.isHidden(b, .{}));
+
+    // A layer rebuilds when it's added. Unlayered, .c wins over it.
+    const layered = (try doc.createElement("style", null, frame)).asNode();
+    try layered.setTextContent("@layer x { .c { display: block } .b { display: block } }", frame);
+    _ = try body.appendChild(layered, frame);
+    try testing.expectEqual(1, sm.pending_sheets.items.len);
+    try testing.expectEqual(true, sm.isHidden(c, .{}));
+    try testing.expectEqual(true, sm.isHidden(b, .{}));
+    try testing.expectEqual(0, sm.pending_sheets.items.len);
+
+    // A rule inserted in a pending sheet is added once, with the sheet
+    const last = (try doc.createElement("style", null, frame)).as(Element.Html.Style);
+    _ = try body.appendChild(last.asNode(), frame);
+    const sheet = last._sheet orelse return error.NoSheet;
+    _ = try sheet.insertRule(".b { display: block }", 0, frame);
+    try testing.expectEqual(false, sm.dirty);
+    const before = sm.next_doc_order;
+    try testing.expectEqual(false, sm.isHidden(b, .{}));
+    try testing.expectEqual(before + 1, sm.next_doc_order);
+}
+
+test "StyleManager: sheetReplacing: the last sheet's rules are replaced without a rebuild" {
+    const frame = try testing.createFrame();
+    defer testing.test_session.closeAllPages();
+    const sm = &frame._style_manager;
+
+    const doc = frame.document;
+    const html = (try doc.createElement("html", null, frame)).asNode();
+    _ = try doc.asNode().appendChild(html, frame);
+    const body = (try doc.createElement("body", null, frame)).asNode();
+    _ = try html.appendChild(body, frame);
+    try Frame.parse.htmlAsChildren(frame, body, "<div class=\"a\"></div><div class=\"b\"></div>");
+    const a = body.firstChild().?.as(Element);
+    const b = a.asNode().nextSibling().?.as(Element);
+
+    const first = (try doc.createElement("style", null, frame)).asNode();
+    try first.setTextContent(".a { display: none }", frame);
+    _ = try body.insertBefore(first, a.asNode(), frame);
+    const last = (try doc.createElement("style", null, frame)).asNode();
+    try last.setTextContent(".b { display: none } .a { content: \"one\" }", frame);
+    _ = try body.appendChild(last, frame);
+    try testing.expectEqual(true, sm.isHidden(b, .{}));
+    try testing.expectString("\"one\"", sm.contentValue(a).?);
+
+    // Its old rules go, bucketed or lazy, and the new ones come last
+    try last.setTextContent(".a { display: block }", frame);
+    try testing.expectEqual(false, sm.dirty);
+    try testing.expectEqual(2, sm.retired.items.len);
+    try testing.expectEqual(false, sm.isHidden(a, .{}));
+    try testing.expectEqual(false, sm.isHidden(b, .{}));
+    try testing.expectEqual(null, sm.contentValue(a));
+    try testing.expectEqual(false, sm.dirty);
+
+    try last.setTextContent(".b { display: none }", frame);
+    try testing.expectEqual(false, sm.dirty);
+    try testing.expectEqual(true, sm.isHidden(a, .{}));
+    try testing.expectEqual(true, sm.isHidden(b, .{}));
+
+    // An earlier sheet rebuilds, which frees what was retired
+    try first.setTextContent(".a { display: inline }", frame);
+    try testing.expectEqual(true, sm.dirty);
+    try testing.expectEqual(false, sm.isHidden(a, .{}));
+    try testing.expectEqual(0, sm.retired.items.len);
+
+    // A sheet the document adopted, after its own
+    const sheet = try CSSStyleSheet.init(frame);
+    try sheet.replaceRules(".b { display: block }", frame);
+    try doc._adopted_style_sheets.set(&.{sheet}, doc, frame);
+    try testing.expectEqual(false, sm.isHidden(b, .{}));
+    try sheet.replaceRules(".b { display: none }", frame);
+    try testing.expectEqual(false, sm.dirty);
+    try testing.expectEqual(1, sm.pending_sheets.items.len);
+    try testing.expectEqual(true, sm.isHidden(b, .{}));
+
+    // With nothing tracked it adds no rule, and `last`'s .b rule is back.
+    // After the sheet that did, it's replaced without a rebuild just the same.
+    try sheet.replaceRules(".b { outline: 1px solid }", frame);
+    try testing.expectEqual(true, sm.isHidden(b, .{}));
+    try sheet.replaceRules(".b { outline: 2px solid }", frame);
+    try testing.expectEqual(false, sm.dirty);
+    try testing.expectEqual(1, sm.pending_sheets.items.len);
+    try testing.expectEqual(true, sm.isHidden(b, .{}));
+
+    // Adopted twice, its rules are in the cascade twice: rebuilds
+    try doc._adopted_style_sheets.set(&.{ sheet, sheet }, doc, frame);
+    try testing.expectEqual(true, sm.isHidden(b, .{}));
+    try sheet.replaceRules(".b { display: block }", frame);
+    try testing.expectEqual(true, sm.dirty);
+    try testing.expectEqual(false, sm.isHidden(b, .{}));
 }
 
 test "StyleManager: selectsOnlyPseudoElements" {
