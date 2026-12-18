@@ -10,9 +10,13 @@
 # Chrome-for-Testing binary), which is not in the repository.
 #
 # This gate needs, on the host:
-#   - a BladeBro v4.9.1 checkout at $BLADEBRO_DIR (default
+#   - a BladeBro v4.9.2 checkout at $BLADEBRO_DIR (default
 #     /tmp/opencode/bladebro-upstream). Their scripts are used UNMODIFIED
 #     and are never vendored: the fork states no BladeBro code is included.
+#     v4.9.2 changes only BladeBro's own Rust wrapper; the instruments this
+#     gate reads (tests/vectors.html, tests/fixtures/native_behavior.js,
+#     tools/diff_oracle) are byte-identical to v4.9.1, so the baseline in
+#     tools/release-gate/baseline/ (captured under v4.9.1) stays valid.
 #   - a local Chrome/Chromium (the reference) on PATH or at
 #     /opt/google/chrome/chrome
 #   - python3 and node (>= 22, for the global WebSocket)

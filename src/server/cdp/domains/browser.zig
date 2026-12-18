@@ -17,6 +17,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const lp = @import("lightpanda");
 const id = @import("../id.zig");
 const CDP = @import("../CDP.zig");
@@ -40,6 +41,12 @@ const PROTOCOL_VERSION = "1.3";
 // Chrome reports its WebKit revision in both Browser.getVersion.revision and
 // /json/version's WebKit-Version; the fork used to carry two different
 // values there, which is exactly the kind of pairing a probe can compare.
+//
+// Upstream moved CDP_USER_AGENT to a host-platform reduced UA (so CDP clients
+// pick the right shortcut modifiers). The fork keeps the claimed identity here
+// instead: a probe that compares the CDP server's UA against the JS navigator
+// UA must see one coherent Chrome, not the build host's OS. The fork's
+// user_input.zig drives modifiers from the claimed identity, not the host.
 const stealth_identity = @import("../../../stealth/identity.zig");
 const CDP_USER_AGENT = stealth_identity.user_agent;
 const PRODUCT = "Chrome/" ++ stealth_identity.ua_full_version;
@@ -178,6 +185,9 @@ pub fn downloadProgress(bc: *CDP.BrowserContext, msg: *const Notification.Downlo
             .completed => "completed",
             .canceled => "canceled",
         },
+        // Experimental and optional: only on a completed download that was
+        // written to disk.
+        .filePath = msg.file_path,
     }, .{ .session_id = bc.download_session_id });
 }
 
@@ -286,6 +296,14 @@ test "cdp.browser: getVersion" {
         .userAgent = CDP_USER_AGENT,
         .jsVersion = JS_VERSION,
     }, .{ .id = 32, .index = 0, .session_id = null });
+}
+
+test "cdp.browser: getVersion reports the host platform" {
+    // Ctrl+A selects all except on macOS: a client that reads the platform
+    // from the user agent must find the one the editing keys follow.
+    const mac = std.mem.indexOf(u8, CDP_USER_AGENT, "Mac OS X") != null;
+    try testing.expectEqual(builtin.os.tag == .macos, mac);
+    try testing.expect(std.mem.indexOf(u8, CDP_USER_AGENT, "Chrome/") != null);
 }
 
 // Clients route replies by (sessionId, id): a reply must echo the sessionId of its command.
@@ -545,15 +563,75 @@ test "cdp.browser: setDownloadBehavior writes an attachment to disk and emits ev
         .totalBytes = 30,
         .receivedBytes = 0,
     }, .{});
+    const file_path = try std.fs.path.join(testing.allocator, &.{ download_path, "report.csv" });
+    defer testing.allocator.free(file_path);
     try ctx.expectSentEvent("Browser.downloadProgress", .{
         .state = "completed",
         .totalBytes = 30,
         .receivedBytes = 30,
+        .filePath = file_path,
     }, .{});
 
     const written = try tmp.dir.readFileAlloc(testing.io, "report.csv", testing.allocator, .limited(1024));
     defer testing.allocator.free(written);
     try testing.expectEqualSlices(u8, "col1,col2\nhello,world\n42,1337\n", written);
+}
+
+test "cdp.browser: a completed download reports its filePath" {
+    var ctx = try testing.context();
+    defer ctx.deinit();
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const download_path = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(download_path);
+
+    const bc = try ctx.loadBrowserContext(.{ .session_id = "SID-DL" });
+
+    // allowAndName stores the file under its guid, and filePath says so.
+    try ctx.processMessage(.{
+        .id = 40,
+        .method = "Browser.setDownloadBehavior",
+        .params = .{
+            .behavior = "allowAndName",
+            .downloadPath = download_path,
+            .eventsEnabled = true,
+        },
+    });
+    try ctx.expectSentResult(null, .{ .id = 40 });
+
+    const frame = (try bc.session.createPage()).frame().?;
+    try frame.navigate("http://127.0.0.1:9582/download/report.csv", .{});
+    try testing.waitForPage(bc);
+    // Reads the events off the socket, so they're in ctx.received.
+    try ctx.expectSentEvent("Browser.downloadProgress", .{ .state = "completed" }, .{});
+
+    const in_progress = try downloadProgressEvent(&ctx, "inProgress");
+    try testing.expect(in_progress.get("filePath") == null);
+
+    const completed = try downloadProgressEvent(&ctx, "completed");
+    const guid = completed.get("guid").?.string;
+    const expected = try std.fs.path.join(testing.allocator, &.{ download_path, guid });
+    defer testing.allocator.free(expected);
+    try testing.expectEqualSlices(u8, expected, completed.get("filePath").?.string);
+
+    const written = try tmp.dir.readFileAlloc(testing.io, guid, testing.allocator, .limited(1024));
+    defer testing.allocator.free(written);
+    try testing.expectEqualSlices(u8, "col1,col2\nhello,world\n42,1337\n", written);
+}
+
+// The params of the last Browser.downloadProgress event in `state`.
+fn downloadProgressEvent(ctx: *testing.TestContext, state: []const u8) !std.json.ObjectMap {
+    var i = ctx.received.items.len;
+    while (i > 0) {
+        i -= 1;
+        const msg = ctx.received.items[i];
+        const method = msg.object.get("method") orelse continue;
+        if (std.mem.eql(u8, method.string, "Browser.downloadProgress") == false) continue;
+        const params = msg.object.get("params").?.object;
+        if (std.mem.eql(u8, params.get("state").?.string, state)) return params;
+    }
+    return error.NoDownloadProgress;
 }
 
 test "cdp.browser: stream behavior streams an attachment navigation as LP.downloadData" {
@@ -587,6 +665,9 @@ test "cdp.browser: stream behavior streams an attachment navigation as LP.downlo
         .totalBytes = 30,
         .receivedBytes = 30,
     }, .{});
+    // No file was written, so there's no filePath.
+    const completed = try downloadProgressEvent(&ctx, "completed");
+    try testing.expect(completed.get("filePath") == null);
 
     // The body went over CDP, so it isn't rendered as a page.
     try ctx.processMessage(.{ .id = 39, .method = "Runtime.evaluate", .params = .{

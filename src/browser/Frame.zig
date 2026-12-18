@@ -885,7 +885,7 @@ pub fn navigate(self: *Frame, request_url: [:0]const u8, opts: NavigateOpts) !vo
             .frame_id = self._frame_id,
             .loader_id = self._loader_id,
             .url = request_url,
-            .timestamp = lp.datetime.timestamp(.boot),
+            .timestamp_us = lp.datetime.microTimestamp(.boot),
         });
 
         self.recordNavigateTelemetry(false);
@@ -900,7 +900,7 @@ pub fn navigate(self: *Frame, request_url: [:0]const u8, opts: NavigateOpts) !vo
                 .method = opts.method,
             },
             .url = request_url,
-            .timestamp = lp.datetime.timestamp(.boot),
+            .timestamp_us = lp.datetime.microTimestamp(.boot),
         });
 
         if (self.parent == null) {
@@ -999,7 +999,7 @@ pub fn navigate(self: *Frame, request_url: [:0]const u8, opts: NavigateOpts) !vo
         .req_id = transfer.id,
         .frame_id = self._frame_id,
         .loader_id = self._loader_id,
-        .timestamp = lp.datetime.timestamp(.boot),
+        .timestamp_us = lp.datetime.microTimestamp(.boot),
         .is_pending_root = is_pending_root,
     });
 
@@ -1649,7 +1649,7 @@ fn _documentIsLoaded(self: *Frame) !void {
         .req_id = self._req_id,
         .frame_id = self._frame_id,
         .loader_id = self._loader_id,
-        .timestamp = lp.datetime.timestamp(.boot),
+        .timestamp_us = lp.datetime.microTimestamp(.boot),
     });
 }
 
@@ -1801,7 +1801,7 @@ fn _documentIsComplete(self: *Frame) !void {
         .req_id = self._req_id,
         .frame_id = self._frame_id,
         .loader_id = self._loader_id,
-        .timestamp = lp.datetime.timestamp(.boot),
+        .timestamp_us = lp.datetime.microTimestamp(.boot),
     });
 
     if (self._event_manager.hasDirectListeners(window_target, "pageshow")) {
@@ -1940,7 +1940,7 @@ fn frameHeaderDoneCallback(transfer: *HttpClient.Transfer) !HttpClient.Transfer.
             .req_id = self._req_id,
             .frame_id = self._frame_id,
             .loader_id = self._loader_id,
-            .timestamp = lp.datetime.timestamp(.boot),
+            .timestamp_us = lp.datetime.microTimestamp(.boot),
         });
     }
 
@@ -2298,7 +2298,7 @@ fn navigateFailed(self: *Frame, err: anyerror) void {
     self._session.notification.dispatch(.frame_navigate_failed, &.{
         .frame_id = self._frame_id,
         .loader_id = self._loader_id,
-        .timestamp = lp.datetime.timestamp(.boot),
+        .timestamp_us = lp.datetime.microTimestamp(.boot),
         .url = self.url,
         .err = err,
         .opts = self._navigated_options orelse .{},
@@ -2326,7 +2326,7 @@ fn errorPageNavigated(self: *Frame) !void {
         .req_id = self._req_id,
         .frame_id = self._frame_id,
         .loader_id = self._loader_id,
-        .timestamp = lp.datetime.timestamp(.boot),
+        .timestamp_us = lp.datetime.microTimestamp(.boot),
     });
 }
 
@@ -2439,14 +2439,14 @@ pub fn iframeAddedCallback(self: *Frame, iframe: *IFrame) !void {
     new_frame._http_owner.block_all = !loading;
     iframe._window = new_frame.window;
     errdefer iframe._window = null;
-    try new_frame.window.setName(iframe.asElement().getName() orelse "", self);
+    try new_frame.window.setName(iframe.asElement().getName() orelse "");
 
     // on first load, dispatch frame_created event
     self._session.notification.dispatch(.frame_child_frame_created, &.{
         .parent_id = self._frame_id,
         .frame_id = new_frame._frame_id,
         .loader_id = new_frame._loader_id,
-        .timestamp = lp.datetime.timestamp(.boot),
+        .timestamp_us = lp.datetime.microTimestamp(.boot),
     });
 
     const url = blk: {
@@ -3014,7 +3014,7 @@ pub fn notifySettled(self: *Frame) void {
         .req_id = self._req_id,
         .frame_id = self._frame_id,
         .loader_id = self._loader_id,
-        .timestamp = lp.datetime.timestamp(.boot),
+        .timestamp_us = lp.datetime.microTimestamp(.boot),
     });
 }
 
@@ -3024,7 +3024,7 @@ pub fn notifyNetworkIdle(self: *Frame) void {
         .req_id = self._req_id,
         .frame_id = self._frame_id,
         .loader_id = self._loader_id,
-        .timestamp = lp.datetime.timestamp(.boot),
+        .timestamp_us = lp.datetime.microTimestamp(.boot),
     });
 }
 
@@ -3034,7 +3034,7 @@ pub fn notifyNetworkAlmostIdle(self: *Frame) void {
         .req_id = self._req_id,
         .frame_id = self._frame_id,
         .loader_id = self._loader_id,
-        .timestamp = lp.datetime.timestamp(.boot),
+        .timestamp_us = lp.datetime.microTimestamp(.boot),
     });
 }
 
@@ -3140,7 +3140,8 @@ pub fn removeNode(self: *Frame, parent: *Node, child: *Node, opts: RemoveNodeOpt
     const next_sibling = child.nextSibling();
 
     // Capture child's index before removal for live range updates (DOM spec remove steps 4-7)
-    const child_index_for_ranges: ?u32 = if (self._live_ranges.first != null)
+    // Like Chrome, a range inside child isn't moved to an internal fragment.
+    const child_index_for_ranges: ?u32 = if (self._live_ranges.first != null and isInternalFragment(parent) == false)
         parent.getChildIndex(child)
     else
         null;
@@ -3618,6 +3619,9 @@ fn _insertNodeRelative(self: *Frame, comptime from_parser: bool, parent: *Node, 
         self.notifyChildInserted(parent, child);
     }
 
+    // Before any script runs: it can look up what it was inserted with.
+    try self.registerInserted(parent_root, parent_is_connected, child, opts);
+
     // Inserting into a not-yet-started script runs the script's
     // children-changed steps first, then the inserted nodes' own ready work
     // (whatwg/html#10188: the outer script executes before an inner one).
@@ -3634,7 +3638,11 @@ fn _insertNodeRelative(self: *Frame, comptime from_parser: bool, parent: *Node, 
         // types that have ready work), so pass the incumbent `self`.
         try self.nodeIsReadySubtree(child);
     }
+}
 
+// Adds the ids of an inserted node and its descendants to their new scope and,
+// if they became connected, enqueues their connectedCallbacks.
+fn registerInserted(self: *Frame, parent_root: *Node, parent_is_connected: bool, child: *Node, opts: InsertNodeOpts) !void {
     // nothing to register, and nothing can become connected.
     const new_id_map = idMapForRoot(parent_root) orelse {
         // The destination has no id scope, it's detached and outside of a
@@ -3832,6 +3840,11 @@ fn updateRangesForNodeInsertion(self: *Frame, parent: *Node, child_index: u32) v
         const ar: *AbstractRange = @fieldParentPtr("_range_link", link);
         ar.updateForNodeInsertion(parent, child_index);
     }
+}
+
+fn isInternalFragment(node: *Node) bool {
+    const fragment = node.is(Node.DocumentFragment) orelse return false;
+    return fragment._internal;
 }
 
 /// Update all live ranges after a node removal.
@@ -4220,6 +4233,20 @@ pub fn resolveTargetFrame(self: *Frame, target_name: []const u8) TargetFrame {
     return .{ .frame = self };
 }
 
+/// The target of a link or form in this frame's document: its own, else the
+/// first <base target>'s.
+/// https://html.spec.whatwg.org/#get-an-element's-target
+pub fn elementTarget(self: *Frame, element: *Element) ?[]const u8 {
+    if (element.getAttributeInterned("target")) |target| {
+        if (target.len != 0) {
+            // Chrome treats an empty target as absent (not per spec as far as I can tell)
+            return target;
+        }
+    }
+    const base_element = (self.document.querySelector(comptime .wrap("base[target]"), self) catch return null) orelse return null;
+    return base_element.getAttributeInterned("target");
+}
+
 /// Per spec the opener is withheld unless the element has rel=opener.
 pub fn openBlankTarget(self: *Frame, element: *Element, url: []const u8) !*Frame {
     return self.openPopup(.{
@@ -4290,7 +4317,8 @@ pub fn submitForm(self: *Frame, submitter_: ?*Element, form_: ?*Element.Html.For
                 break :blk ft;
             }
         }
-        break :blk form_element.getAttributeInterned("target");
+        const owner = form_element.ownerFrame(self) orelse return;
+        break :blk owner.elementTarget(form_element);
     };
 
     const target: TargetFrame = blk: {

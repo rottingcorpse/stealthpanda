@@ -736,7 +736,7 @@ fn invokeEvaluate(self: *Runtime, context: *const v8.Context, info: *const v8.Fu
                 .resolver = undefined,
                 .arena = arena_state,
                 .call = call,
-                .deadline_ms = self.elapsedMs() + browser_tools.eval_promise_timeout_ms,
+                .deadline_ms = self.elapsedMs() + handle.timeout_ms,
             };
             v8.v8__Global__New(self.env.isolate.handle, resolver, &pending.resolver);
             self.pending_evaluates.append(self.allocator, pending) catch {
@@ -1837,6 +1837,9 @@ test "agent script runtime: a pending evaluate rejects with the page's reason, o
         \\const gone = await never.then(() => null, (e) => e.message);
         \\if (gone === null || !gone.includes("navigated or closed")) throw new Error("navigation: " + gone);
         \\if (await page.evaluate("location.pathname.split('/').pop()") !== "runner1.html") throw new Error("page unusable after the rejection");
+        \\
+        \\const timedOut = await page.evaluate("new Promise(() => {})", { timeout: 50 }).then(() => null, (e) => e.message);
+        \\if (timedOut === null || !timedOut.includes("timed out")) throw new Error("timeout: " + timedOut);
     );
 }
 
@@ -1946,6 +1949,35 @@ test "agent script runtime: re-goto on the same page object replaces its page" {
         \\await page.goto("http://localhost:9582/src/browser/tests/runner/runner1.html");
         \\const data = page.extract({ s1: "#sel1" });
         \\if (data.s1 !== "selector-1-content") throw new Error("re-goto did not replace the page: " + JSON.stringify(data));
+    );
+}
+
+test "agent script runtime: a relative goto resolves only against its own page" {
+    defer testing.test_session.closeAllPages();
+
+    var registry = NodeRegistry.init(testing.allocator);
+    defer registry.deinit();
+
+    const runtime = try Runtime.init(testing.allocator, testing.test_app, testing.test_session, &registry);
+    defer runtime.deinit();
+
+    try runTestScript(runtime,
+        \\const a = new Page();
+        \\await a.goto("http://localhost:9582/src/browser/tests/mcp_nav.html");
+        \\await a.evaluate("window.marker = 'kept'");
+        \\await a.goto("#top");
+        \\const kept = await a.evaluate("window.marker + ' ' + location.hash");
+        \\if (kept !== "kept #top") throw new Error("a fragment goto reloaded the page: " + kept);
+        \\await a.goto("/src/browser/tests/mcp_actions.html");
+        \\const path = await a.evaluate("location.pathname");
+        \\if (path !== "/src/browser/tests/mcp_actions.html") throw new Error("re-goto resolved wrong: " + path);
+        \\let caught = "";
+        \\try {
+        \\  await new Page().goto("/src/browser/tests/mcp_nav.html");
+        \\} catch (e) {
+        \\  caught = String(e);
+        \\}
+        \\if (caught === "") throw new Error("a fresh page resolved a relative url against another page");
     );
 }
 

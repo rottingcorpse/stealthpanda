@@ -1995,7 +1995,7 @@ fn processOneMessage(self: *Client, msg: http.Handles.MultiMessage, transfer: *T
     // (and data) already reached the consumer, so it can't be transparently
     // retried as an auth challenge — don't even offer it to CDP, parking it
     // would strand the already-queued events.
-    if (!transfer.res.stream.started and (effective_err == null or effective_err.? == error.RecvError)) {
+    if (!transfer.res.stream.started and (effective_err == null or effective_err.? == error.RecvError or effective_err.? == error.CouldntConnect)) {
         transfer.detectAuthChallenge(msg.conn);
     }
 
@@ -3719,6 +3719,9 @@ pub const Transfer = struct {
         }
         const target = self.timingTarget() orelse return;
         const origin = target.origin orelse "null";
+        if (!URL.isSameOrigin(self.req.url, origin)) {
+            self._timing.left_origin = true;
+        }
         if (!URL.isSameOrigin(self.req.url, origin) and !URL.isSameOrigin(url, self.req.url)) {
             self._timing.tainted = true;
         }
@@ -3856,6 +3859,14 @@ pub const Transfer = struct {
 
         if (target) |tt| {
             info.timing_allow = self.res.header != null and t.timing_allow and timingAllowPassed(tt.origin, self.req.url, self.res.headers, t.tainted);
+            // The page gets an opaque response: Timing-Allow-Origin exposes
+            // the timings, not the status or headers.
+            // https://fetch.spec.whatwg.org/#concept-response-tainting
+            if (self.req.request_mode == .no_cors and (t.left_origin or !URL.isSameOrigin(self.req.url, tt.origin orelse "null"))) {
+                info.status = 0;
+                info.content_type = "";
+                info.content_encoding = "";
+            }
             tt.performance.addResource(info) catch |err| {
                 log.err(.http, "resource timing", .{ .err = err, .req = self });
             };
@@ -4363,11 +4374,11 @@ pub const Transfer = struct {
         if (conn.getResponseHeader("WWW-Authenticate", 0)) |hdr| {
             transfer._auth_challenge = http.AuthChallenge.parse(status, .server, hdr.value) catch null;
         } else if (conn.getConnectHeader("WWW-Authenticate", 0)) |hdr| {
-            transfer._auth_challenge = http.AuthChallenge.parse(status, .server, hdr.value) catch null;
+            transfer._auth_challenge = http.AuthChallenge.parse(connect_status, .server, hdr.value) catch null;
         } else if (conn.getResponseHeader("Proxy-Authenticate", 0)) |hdr| {
             transfer._auth_challenge = http.AuthChallenge.parse(status, .proxy, hdr.value) catch null;
         } else if (conn.getConnectHeader("Proxy-Authenticate", 0)) |hdr| {
-            transfer._auth_challenge = http.AuthChallenge.parse(status, .proxy, hdr.value) catch null;
+            transfer._auth_challenge = http.AuthChallenge.parse(connect_status, .proxy, hdr.value) catch null;
         } else {
             // A 401/407 without a challenge header is a plain response, not
             // an auth challenge (e.g. a JSON API with session auth).
@@ -5083,6 +5094,8 @@ const ResourceTiming = struct {
     redirect_count: u16 = 0,
     // A navigation only exposes its redirects if they all stayed on one origin.
     cross_origin_redirect: bool = false,
+    // A hop before the final one was cross-origin to the document.
+    left_origin: bool = false,
 
     const CacheState = enum { none, local, validated };
 

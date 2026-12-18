@@ -23,6 +23,7 @@ const build_config = @import("build_config");
 const URL = @import("../browser/URL.zig");
 const Config = @import("../Config.zig");
 const sys_net = @import("../sys/net.zig");
+const brotli = @import("../sys/brotli.zig");
 const libcurl = @import("../sys/libcurl.zig");
 const crypto = @import("../sys/libcrypto.zig");
 
@@ -581,63 +582,12 @@ pub const Connection = struct {
         }
 
         // TLS.
+        try libcurl.curl_easy_setopt(self._easy, .ssl_ctx_function, sslCtxCallback);
         if (config.tlsVerifyHost()) {
-            // Provide certificate store to connection's SSL_CTX.
-            try libcurl.curl_easy_setopt(self._easy, .ssl_ctx_function, &(struct {
-                fn wrap(
-                    _: *libcurl.Curl,
-                    raw_ssl_ctx: *anyopaque,
-                    raw_x509_store: *anyopaque,
-                ) callconv(.c) libcurl.CurlCode {
-                    const ssl_ctx: *crypto.SSL_CTX = @ptrCast(raw_ssl_ctx);
-                    const store: *crypto.X509_STORE = @ptrCast(raw_x509_store);
-
-                    const result = crypto.SSL_CTX_set1_verify_cert_store(ssl_ctx, store);
-                    if (result != 1) {
-                        return libcurl.CURLE.ABORTED_BY_CALLBACK;
-                    }
-
-                    // STEALTHPANDA (F1): Chrome-shape the ClientHello with
-                    // boringssl's native knobs — GREASE (RFC 8701) everywhere,
-                    // per-connection extension permutation, SCT requests, and
-                    // Chrome's signature-algorithm order. Ciphers/curves are
-                    // set via curl options at Connection.reset (see tls.zig).
-                    crypto.SSL_CTX_set_grease_enabled(ssl_ctx, 1);
-                    crypto.SSL_CTX_set_grease_sigalgs_enabled(ssl_ctx, 1);
-                    crypto.SSL_CTX_set_permute_extensions(ssl_ctx, 1);
-                    crypto.SSL_CTX_enable_signed_cert_timestamps(ssl_ctx);
-                    crypto.SSL_CTX_enable_ocsp_stapling(ssl_ctx);
-                    // STEALTHPANDA (F1, optional): ECH GREASE extension in the
-                    // ClientHello, exactly as Chrome sends it. The boringssl
-                    // dep (patches/boringssl-zig/) applies ech-grease.patch
-                    // in-graph, so the symbol always exists; -Dech_grease
-                    // (default off until ECH client handling lands; see
-                    // build.zig) decides whether the hook turns it on.
-                    if (build_config.ech_grease) {
-                        crypto.SSL_CTX_set_ech_grease_enabled(ssl_ctx, 1);
-                    }
-                    // Chrome sends the (empty) session_ticket extension:
-                    // curl disables tickets per-connection; clear it.
-                    crypto.SSL_CTX_clear_options(ssl_ctx, 0x4000); // SSL_OP_NO_TICKET
-                    // Chrome 158 leads with the ML-DSA schemes (0904-0906),
-                    // then the classic set. boringssl knows mldsa44/65/87 by
-                    // name (kSignatureAlgorithmNames, ssl_privkey.cc) — the
-                    // same names netweir's chrome-158 profile uses.
-                    _ = crypto.SSL_CTX_set1_sigalgs_list(
-                        ssl_ctx,
-                        "mldsa44:mldsa65:mldsa87:ECDSA+SHA256:RSA-PSS+SHA256:RSA+SHA256:ECDSA+SHA384:RSA-PSS+SHA384:RSA+SHA384:RSA-PSS+SHA512:RSA+SHA512",
-                    );
-                    // STEALTHPANDA (F1 follow-up): compress_certificate
-                    // (001b, brotli) + trust_anchors (ca34) via boringssl's
-                    // public API — see src/stealth/tls_hooks.zig.
-                    @import("../stealth/tls_hooks.zig").applySslCtxHooks(ssl_ctx);
-
-                    return libcurl.CURLE.OK;
-                }
-            }).wrap);
-            // Pass our store to CURLOPT_SSL_CTX_FUNCTION.
             try libcurl.curl_easy_setopt(self._easy, .ssl_ctx_data, certificates.store);
         } else {
+            // No store: if CDP turns verification back on, curl keeps its defaults.
+            try libcurl.curl_easy_setopt(self._easy, .ssl_ctx_data, null);
             try libcurl.curl_easy_setopt(self._easy, .ssl_verify_host, false);
             try libcurl.curl_easy_setopt(self._easy, .ssl_verify_peer, false);
 
@@ -682,6 +632,78 @@ pub const Connection = struct {
             try libcurl.curl_easy_setopt(self._easy, .opensocket_function, opensocketCallback);
             try libcurl.curl_easy_setopt(self._easy, .opensocket_data, @constCast(filter));
         }
+    }
+
+    // Runs for every new TLS connection. `data` is our X509_STORE or null when
+    // verification is off
+    fn sslCtxCallback(_: *libcurl.Curl, raw_ssl_ctx: *anyopaque, data: ?*anyopaque) callconv(.c) libcurl.CurlCode {
+        const ssl_ctx: *crypto.SSL_CTX = @ptrCast(raw_ssl_ctx);
+        if (data) |raw_store| {
+            const store: *crypto.X509_STORE = @ptrCast(raw_store);
+            if (crypto.SSL_CTX_set1_verify_cert_store(ssl_ctx, store) != 1) {
+                return libcurl.CURLE.ABORTED_BY_CALLBACK;
+            }
+        }
+
+        // keeps servers from breaking on values they don't know.
+        crypto.SSL_CTX_set_grease_enabled(ssl_ctx, 1);
+
+        // the server's chain arrives brotli-compressed
+        if (crypto.SSL_CTX_add_cert_compression_alg(ssl_ctx, cert_compression_brotli, null, decompressCertBrotli) != 1) {
+            return libcurl.CURLE.ABORTED_BY_CALLBACK;
+        }
+
+        // STEALTHPANDA (F1): Chrome-shape the ClientHello with boringssl's
+        // native knobs — GREASE (RFC 8701) everywhere, per-connection
+        // extension permutation, SCT requests, and Chrome's signature-algorithm
+        // order. Ciphers/curves are set via curl options at Connection.reset
+        // (see tls.zig). These apply to every connection, verification on or
+        // off: ClientHello shaping is independent of cert verification.
+        crypto.SSL_CTX_set_grease_sigalgs_enabled(ssl_ctx, 1);
+        crypto.SSL_CTX_set_permute_extensions(ssl_ctx, 1);
+        crypto.SSL_CTX_enable_signed_cert_timestamps(ssl_ctx);
+        crypto.SSL_CTX_enable_ocsp_stapling(ssl_ctx);
+        // STEALTHPANDA (F1, optional): ECH GREASE extension in the
+        // ClientHello, exactly as Chrome sends it. The boringssl dep
+        // (patches/boringssl-zig/) applies ech-grease.patch in-graph, so the
+        // symbol always exists; -Dech_grease (default off until ECH client
+        // handling lands; see build.zig) decides whether the hook turns it on.
+        if (build_config.ech_grease) {
+            crypto.SSL_CTX_set_ech_grease_enabled(ssl_ctx, 1);
+        }
+        // Chrome sends the (empty) session_ticket extension: curl disables
+        // tickets per-connection; clear it.
+        crypto.SSL_CTX_clear_options(ssl_ctx, 0x4000); // SSL_OP_NO_TICKET
+        // Chrome 158 leads with the ML-DSA schemes (0904-0906), then the
+        // classic set. boringssl knows mldsa44/65/87 by name
+        // (kSignatureAlgorithmNames, ssl_privkey.cc) — the same names netweir's
+        // chrome-158 profile uses.
+        _ = crypto.SSL_CTX_set1_sigalgs_list(
+            ssl_ctx,
+            "mldsa44:mldsa65:mldsa87:ECDSA+SHA256:RSA-PSS+SHA256:RSA+SHA256:ECDSA+SHA384:RSA-PSS+SHA384:RSA+SHA384:RSA-PSS+SHA512:RSA+SHA512",
+        );
+        // STEALTHPANDA (F1 follow-up): trust_anchors (0xca34) via boringssl's
+        // public API — see src/stealth/tls_hooks.zig. (compress_certificate
+        // 001b is registered above, by upstream's brotli hook.)
+        @import("../stealth/tls_hooks.zig").applySslCtxHooks(ssl_ctx);
+
+        return libcurl.CURLE.OK;
+    }
+
+    const cert_compression_brotli: u16 = 2;
+
+    // BoringSSL has already capped uncompressed_len at max_cert_list.
+    fn decompressCertBrotli(_: *crypto.SSL, out: **crypto.CRYPTO_BUFFER, uncompressed_len: usize, in: [*]const u8, in_len: usize) callconv(.c) c_int {
+        var buf: [*]u8 = undefined;
+        const decompressed = crypto.CRYPTO_BUFFER_alloc(&buf, uncompressed_len) orelse return 0;
+
+        var len = uncompressed_len;
+        if (brotli.BrotliDecoderDecompress(in_len, in, &len, buf) != .success or len != uncompressed_len) {
+            crypto.CRYPTO_BUFFER_free(decompressed);
+            return 0;
+        }
+        out.* = decompressed;
+        return 1;
     }
 
     fn discardBody(_: [*]const u8, count: usize, len: usize, _: ?*anyopaque) callconv(.c) usize {

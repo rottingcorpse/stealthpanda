@@ -325,39 +325,26 @@ pub extern fn SSL_CTX_enable_ocsp_stapling(ctx: ?*SSL_CTX) void;
 pub extern fn SSL_CTX_set_ech_grease_enabled(ctx: ?*SSL_CTX, enable: c_int) void;
 pub extern fn SSL_CTX_clear_options(ctx: ?*SSL_CTX, op: c_ulong) void;
 
-// STEALTHPANDA: ClientHello surface deltas beyond the knobs above
+// STEALTHPANDA: ClientHello surface delta beyond the knobs above
 // (netweir gap analysis, docs/stealthpanda/NETWEIR-GAP-ANALYSIS.md):
-// certificate compression (RFC 8879) and trust anchors (0xca34).
+// trust anchors (0xca34). compress_certificate (001b, RFC 8879) is
+// registered by upstream's sslCtxCallback in src/network/http.zig next to
+// its brotli certificate-decompression hook, so the fork no longer carries
+// its own decompressor — registering brotli twice would advertise the
+// extension twice and diverge from Chrome's single-entry payload.
 const struct_ssl_st = opaque {};
 pub const SSL = struct_ssl_st;
-
 const struct_cbb_st = opaque {};
 pub const CBB = struct_cbb_st;
-
 const struct_crypto_buffer_st = opaque {};
 pub const CRYPTO_BUFFER = struct_crypto_buffer_st;
 
-/// ssl_cert_compression_func_t (ssl.h): compress a certificate chain into
-/// `out`. One of compress/decompress may be NULL when registering an alg;
-/// the unimplemented direction then acts as never registered.
-pub const CertCompressionFunc = *const fn (ssl: ?*SSL, out: ?*CBB, in: [*c]const u8, in_len: usize) callconv(.c) c_int;
+pub extern fn CRYPTO_BUFFER_alloc(out_data: *[*]u8, len: usize) ?*CRYPTO_BUFFER;
+pub extern fn CRYPTO_BUFFER_free(buf: *CRYPTO_BUFFER) void;
 
-/// ssl_cert_decompression_func_t (ssl.h): decompress into a fresh
-/// CRYPTO_BUFFER of exactly `uncompressed_len` bytes. Setting `*out`
-/// transfers ownership — boringssl frees it later.
-pub const CertDecompressionFunc = *const fn (ssl: ?*SSL, out: *?*CRYPTO_BUFFER, uncompressed_len: usize, in: [*c]const u8, in_len: usize) callconv(.c) c_int;
-
-/// Registers a cert-compression alg (IANA value; brotli = 2). Registering
-/// with a non-NULL decompress hook is what makes the ClientHello advertise
-/// the compress_certificate extension (cert_compression_add_clienthello).
-pub extern fn SSL_CTX_add_cert_compression_alg(ctx: ?*SSL_CTX, alg_id: u16, compress: ?CertCompressionFunc, decompress: ?CertDecompressionFunc) c_int;
-
-/// Allocates an unpooled CRYPTO_BUFFER of `len` bytes and writes the
-/// underlying (immutable-once-written) data pointer to `*out_data`.
-pub extern fn CRYPTO_BUFFER_alloc(out_data: [*c]?*u8, len: usize) ?*CRYPTO_BUFFER;
-pub extern fn CRYPTO_BUFFER_free(buf: ?*CRYPTO_BUFFER) void;
-pub extern fn CRYPTO_BUFFER_data(buf: *const CRYPTO_BUFFER) [*c]const u8;
-pub extern fn CRYPTO_BUFFER_len(buf: *const CRYPTO_BUFFER) usize;
+const CertCompressFn = *const fn (ssl: *SSL, out: *CBB, in: [*]const u8, in_len: usize) callconv(.c) c_int;
+const CertDecompressFn = *const fn (ssl: *SSL, out: **CRYPTO_BUFFER, uncompressed_len: usize, in: [*]const u8, in_len: usize) callconv(.c) c_int;
+pub extern fn SSL_CTX_add_cert_compression_alg(ctx: *SSL_CTX, alg_id: u16, compress: ?CertCompressFn, decompress: ?CertDecompressFn) c_int;
 
 /// Configures the trust_anchors (0xca34) list sent to the peer: `ids` is a
 /// series of non-empty, 8-bit length-prefixed strings (wire format, no

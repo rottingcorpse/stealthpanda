@@ -7,7 +7,7 @@
 
 <!--
   getComputedStyle for properties layout doesn't track, declared by
-  stylesheets (--experimental-features computedstyle). Values match Chrome.
+  stylesheets. Values match Chrome.
 -->
 
 <style>
@@ -51,6 +51,7 @@
   [data-mode=dark] .themed { cursor: crosshair; }
   [data-mode=dark] { caret-color: rgb(1, 1, 1); }
   .fw:focus-within .fw-target { cursor: not-allowed; }
+  #fw:focus-within { outline-style: solid; }
   .first + .follows { cursor: row-resize; }
 
   .font { font: italic small-caps 700 12px/30px Georgia, serif; }
@@ -75,6 +76,7 @@
   .redeclared-2 { font: 12px serif; font-style: italic; font: 14px x; }
   .redeclared-3 { border-top-color: rgb(1, 1, 1); border: 1px solid rgb(2, 2, 2); border-top-color: rgb(3, 3, 3); }
   .border-zero { border: 0; }
+  .ring { --ink: red; outline-offset: 2px; outline: 5px solid var(--ink); }
   .font-calc { font: calc(700) 12px serif; }
   .flex-calc { flex: calc(2) calc(3); }
 
@@ -138,6 +140,7 @@
 <div id=redeclared-3 class=redeclared-3></div>
 <div id=redeclared-js></div>
 <div id=border-zero class=border-zero></div>
+<div id=ring class=ring></div>
 <div id=font-calc class=font-calc></div>
 <div id=flex-calc class=flex-calc></div>
 <div id=bg-sheet class=bg-sheet></div>
@@ -347,11 +350,19 @@
   $('#themed').style.cursor = '';
   testing.expectEqual('crosshair', themed.cursor);
 
+  const fw = $('#fw');
+  testing.expectEqual(false, fw.matches(':focus-within'));
+  testing.expectEqual('none', getComputedStyle(fw).outlineStyle);
+
   const target = getComputedStyle($('#fw-target'));
   testing.expectEqual('auto', target.cursor);
   $('#fw-input').focus();
+  testing.expectEqual(true, fw.matches(':focus-within'));
+  testing.expectEqual('solid', getComputedStyle(fw).outlineStyle);
   testing.expectEqual('not-allowed', target.cursor);
   $('#fw-input').blur();
+  testing.expectEqual(false, fw.matches(':focus-within'));
+  testing.expectEqual('none', getComputedStyle(fw).outlineStyle);
   testing.expectEqual('auto', target.cursor);
 
   const follows = getComputedStyle($('#follows'));
@@ -366,6 +377,14 @@
 
 <script id=shorthands>
 {
+  const ring = getComputedStyle($('#ring'));
+  testing.expectEqual('solid', ring.outlineStyle);
+  testing.expectEqual('5px', ring.outlineWidth);
+  testing.expectEqual('rgb(255, 0, 0)', ring.outlineColor);
+  testing.expectEqual('2px', ring.outlineOffset);
+  $('#ring').style.outlineColor = 'blue';
+  testing.expectEqual('rgb(0, 0, 255)', ring.outlineColor);
+
   const font = getComputedStyle($('#font'));
   testing.expectEqual('italic', font.fontStyle);
   testing.expectEqual('small-caps', font.fontVariantCaps);
@@ -759,6 +778,67 @@
 }
 </script>
 
+<style>
+  /* a relative box's percentages are of the 400x300 content box, an
+     absolutely positioned one's of the 440x340 padding box */
+  #ri { position: relative; width: 400px; height: 300px; padding: 20px; font-size: 10px; }
+  .ri { top: 10%; right: 2em; bottom: calc(10% - 1em); left: calc(10% - 100px); }
+  .ri-size { width: 50px; height: 40px; }
+</style>
+<div id=ri>
+  <div id=ri-static class=ri></div>
+  <div id=ri-relative class=ri style="position: relative"></div>
+  <div id=ri-relative-auto style="position: relative"></div>
+  <div id=ri-relative-top style="position: relative; top: 10px"></div>
+  <div id=ri-relative-right style="position: relative; right: 15%"></div>
+  <span id=ri-relative-inline class=ri style="position: relative"></span>
+  <div style="display: flex; width: 300px"><div id=ri-flex-item style="position: relative; top: 10%; bottom: 5%; left: 10%"></div></div>
+  <div id=ri-sticky style="position: sticky; top: 10%; bottom: calc(10% - 1em); left: 2em"></div>
+  <div id=ri-sticky-auto style="position: sticky; top: 1em"></div>
+  <div id=ri-absolute class="ri ri-size" style="position: absolute"></div>
+  <div id=ri-absolute-top class=ri-size style="position: absolute; top: 10px"></div>
+  <div id=ri-fixed class=ri-size style="position: fixed; top: 10%; bottom: calc(10% - 1em); left: 2em; right: 3em"></div>
+  <div id=ri-none class=ri style="position: absolute; display: none"></div>
+  <div id=ri-contents class=ri style="position: relative; display: contents"></div>
+  <svg><rect id=ri-rect class=ri style="position: relative" /></svg>
+</div>
+
+<script id=rendered_insets>
+{
+  // a positioned box's insets in px; auto is the other side turned around
+  // for a relative box, where it's placed for an absolutely positioned one
+  const vh = window.innerHeight;
+  const written = { top: '10%', right: '20px', bottom: 'calc(10% - 10px)', left: 'calc(10% - 100px)' };
+  const relative = { top: '30px', right: '20px', bottom: '20px', left: '-60px' };
+  const expected = {
+    'ri-static': written,
+    'ri-relative': relative,
+    'ri-relative-auto': { top: '0px', right: '0px', bottom: '0px', left: '0px' },
+    'ri-relative-top': { top: '10px', right: '0px', bottom: '-10px', left: '0px' },
+    'ri-relative-right': { top: '0px', right: '60px', bottom: '0px', left: '-60px' },
+    'ri-relative-inline': relative,
+    // a percentage of a height that isn't definite is auto
+    'ri-flex-item': { top: '0px', right: '-30px', bottom: '0px', left: '30px' },
+    // of the scrollport: here the viewport
+    'ri-sticky': { top: `${vh / 10}px`, right: 'auto', bottom: `${vh / 10 - 10}px`, left: '20px' },
+    'ri-sticky-auto': { top: '10px', right: 'auto', bottom: 'auto', left: 'auto' },
+    'ri-absolute': { top: '34px', right: '20px', bottom: '24px', left: '-56px' },
+    'ri-absolute-top': { top: '10px', right: '370px', bottom: '290px', left: '20px' },
+    // of the viewport (its width less a scrollbar's in a browser that draws one)
+    'ri-fixed': { top: `${vh / 10}px`, right: '30px', bottom: `${vh / 10 - 10}px`, left: '20px' },
+    'ri-none': written,
+    'ri-contents': written,
+    'ri-rect': written,
+  };
+  for (const [id, props] of Object.entries(expected)) {
+    const cs = getComputedStyle($('#' + id));
+    for (const [name, value] of Object.entries(props)) {
+      testing.expectEqual(`${id} ${name}: ${value}`, `${id} ${name}: ${cs[name]}`);
+    }
+  }
+}
+</script>
+
 <script id=kept_index>
 {
   // Rebuilds keep the rules the index knows, and stamp their new order
@@ -800,5 +880,122 @@
   delete h.dataset.on;
   testing.expectEqual('rgb(0, 0, 0)', getComputedStyle(h).color);
   h.remove();
+}
+</script>
+
+<script id="last_sheet_replaced">
+{
+  // the last sheet's new text drops its old rules from the cascade too
+  const el = document.createElement('div');
+  el.className = 'replaced';
+  document.body.appendChild(el);
+  const style = document.createElement('style');
+  style.textContent = '.replaced { cursor: wait; }';
+  document.body.appendChild(style);
+  const cs = getComputedStyle(el);
+  testing.expectEqual('wait', cs.cursor);
+  el.offsetWidth;
+
+  style.textContent = '.replaced { caret-color: rgb(3, 3, 3); }';
+  testing.expectEqual('auto', cs.cursor);
+  testing.expectEqual('rgb(3, 3, 3)', cs.caretColor);
+
+  style.remove();
+  testing.expectEqual('rgb(0, 0, 0)', cs.caretColor);
+
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync('.replaced { cursor: wait; }');
+  document.adoptedStyleSheets = [sheet];
+  testing.expectEqual('wait', cs.cursor);
+  el.offsetWidth;
+  sheet.replaceSync('.replaced { cursor: move; }');
+  testing.expectEqual('move', cs.cursor);
+  sheet.replaceSync('.replaced { caret-color: rgb(3, 3, 3); }');
+  testing.expectEqual('auto', cs.cursor);
+  document.adoptedStyleSheets = [];
+  el.remove();
+}
+</script>
+
+<script id="last_sheet_replaced_with_trees">
+{
+  // a shadow tree's rules come after the document's: they stay
+  const host = document.createElement('div');
+  host.className = 'replaced-host';
+  document.body.appendChild(host);
+  host.attachShadow({ mode: 'open' }).innerHTML = '<style>:host { caret-color: rgb(4, 4, 4); }</style><span>x</span>';
+  const span = host.shadowRoot.querySelector('span');
+  const style = document.createElement('style');
+  style.textContent = '.replaced-host { cursor: wait; }';
+  document.body.appendChild(style);
+  const cs = getComputedStyle(host);
+  testing.expectEqual('wait', cs.cursor);
+  testing.expectEqual('rgb(4, 4, 4)', cs.caretColor);
+  host.offsetWidth;
+
+  style.textContent = '.replaced-host { cursor: move; }';
+  testing.expectEqual('move', cs.cursor);
+  testing.expectEqual('rgb(4, 4, 4)', cs.caretColor);
+  testing.expectEqual('rgb(4, 4, 4)', getComputedStyle(span).caretColor);
+
+  // replaced again before any read
+  style.textContent = '.replaced-host { cursor: help; }';
+  style.textContent = '.replaced-host { caret-color: rgb(5, 5, 5); }';
+  testing.expectEqual('auto', cs.cursor);
+  testing.expectEqual('rgb(5, 5, 5)', cs.caretColor);
+  host.remove();
+  style.remove();
+}
+</script>
+
+<script id="rule_appended_before_cascade_only_sheet">
+{
+  // a sheet with only rules layout doesn't read is still after the others
+  const el = document.createElement('div');
+  el.className = 'appended';
+  document.body.appendChild(el);
+  const first = document.createElement('style');
+  first.textContent = '.appended { display: block; }';
+  document.body.appendChild(first);
+  const second = document.createElement('style');
+  second.textContent = '.appended { cursor: wait; }';
+  document.body.appendChild(second);
+  const cs = getComputedStyle(el);
+  testing.expectEqual('wait', cs.cursor);
+  el.offsetWidth;
+
+  first.sheet.insertRule('.appended { cursor: move; }', 1);
+  testing.expectEqual('wait', cs.cursor);
+  second.sheet.insertRule('.appended { cursor: help; }', 1);
+  testing.expectEqual('help', cs.cursor);
+
+  // a new sheet between them
+  const between = document.createElement('style');
+  between.textContent = '.appended { cursor: move; caret-color: rgb(6, 6, 6); }';
+  document.body.insertBefore(between, second);
+  testing.expectEqual('help', cs.cursor);
+  testing.expectEqual('rgb(6, 6, 6)', cs.caretColor);
+  // and one after both
+  const third = document.createElement('style');
+  third.textContent = '.appended { caret-color: rgb(7, 7, 7); }';
+  document.body.appendChild(third);
+  testing.expectEqual('rgb(7, 7, 7)', cs.caretColor);
+  el.offsetWidth;
+
+  // a sheet before the last one, replaced: its new rules stay before it
+  second.textContent = '.appended { cursor: wait; caret-color: rgb(8, 8, 8); }';
+  testing.expectEqual('wait', cs.cursor);
+  testing.expectEqual('rgb(7, 7, 7)', cs.caretColor);
+  third.textContent = '.appended { color: red; }';
+  testing.expectEqual('rgb(8, 8, 8)', cs.caretColor);
+  second.textContent = '';
+  testing.expectEqual('move', cs.cursor);
+  testing.expectEqual('rgb(6, 6, 6)', cs.caretColor);
+
+  el.remove();
+  first.remove();
+  second.remove();
+  between.remove();
+  third.remove();
 }
 </script>

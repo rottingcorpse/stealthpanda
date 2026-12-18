@@ -524,7 +524,7 @@ pub fn extent(self: *Document) Extent {
     const html_body = if (self.is(HTMLDocument) != null) self.getBody() else null;
     if (html_body) |b| {
         const body = b.asElement();
-        const html_declared = if (self.getDocumentElement()) |html| style_manager.rootHeight(html) orelse 0 else 0;
+        const html_declared = if (self.getDocumentElement()) |html| @max(style_manager.rootHeight(html) orelse 0, style_manager.rootMinHeight(html)) else 0;
         size.height = @max(self.bodyHeight(body), html_declared);
         size.width = style_manager.inlineSize(body, .width) orelse 0;
         var children: TreeWalker.FlatChildren = .init(body.asNode(), .{ .frame = frame });
@@ -535,7 +535,7 @@ pub fn extent(self: *Document) Extent {
             }
         }
     } else if (self.getDocumentElement()) |root| {
-        size.height = @max(layout.contentHeight(root, frame), style_manager.rootHeight(root) orelse 0);
+        size.height = @max(layout.contentHeight(root, frame), style_manager.rootHeight(root) orelse 0, style_manager.rootMinHeight(root));
     }
 
     // Whole pixels, like scroll offsets
@@ -550,7 +550,8 @@ pub fn extent(self: *Document) Extent {
 /// A declared height only grows it: positions laid out past it must still fit.
 pub fn bodyHeight(self: *Document, body: *Element) f64 {
     const frame = self._frame orelse return 0;
-    const declared = frame._style_manager.rootHeight(body) orelse 0;
+    const style_manager = &frame._style_manager;
+    const declared = @max(style_manager.rootHeight(body) orelse 0, style_manager.rootMinHeight(body));
     return @ceil(@max(layout.contentHeight(body, frame), declared));
 }
 
@@ -1196,7 +1197,7 @@ fn hitWalk(self: *Document, comptime scrolled: bool, scrollers: ?[]const layout.
                 // Read for a hit only: most boxes the walk visits aren't
                 if (inside and HitLevel.clippedAt(levels.items, level, element, facts, .{ .x = x, .y = y, .ignore_x = ignore_x }, owner, frame) == false) {
                     const own = try HitLevel.stackingOf(frame.local_arena, levels.items, level, element, facts, style_manager);
-                    const order = own.order();
+                    const order = own.order(element, style_manager);
                     if (hit == null or order.covers(hit_order, owner)) {
                         hit = element;
                         hit_order = order;

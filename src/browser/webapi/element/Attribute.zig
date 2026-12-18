@@ -26,7 +26,6 @@ const Factory = @import("../../Factory.zig");
 
 const Node = @import("../Node.zig");
 const Element = @import("../Element.zig");
-const GenericIterator = @import("../collections/iterator.zig").Entry;
 
 const String = lp.String;
 const Allocator = std.mem.Allocator;
@@ -35,7 +34,6 @@ pub fn registerTypes() []const type {
     return &.{
         Attribute,
         NamedNodeMap,
-        NamedNodeMap.Iterator,
     };
 }
 
@@ -678,21 +676,6 @@ pub const NamedNodeMap = struct {
         return self.removeByName(try self._element.attributeNameNS(namespace, local_name, frame), frame);
     }
 
-    pub fn iterator(self: *const NamedNodeMap, frame: *Frame) !*Iterator {
-        return .init(.{ .list = self }, frame);
-    }
-
-    pub const Iterator = GenericIterator(struct {
-        index: usize = 0,
-        list: *const NamedNodeMap,
-
-        pub fn next(self: *@This(), frame: *Frame) !?*Attribute {
-            const index = self.index;
-            self.index = index + 1;
-            return self.list.getAtIndex(index, frame);
-        }
-    }, null);
-
     pub const JsApi = struct {
         pub const bridge = js.Bridge(NamedNodeMap);
 
@@ -740,17 +723,10 @@ pub const NamedNodeMap = struct {
         pub const removeNamedItem = bridge.function(NamedNodeMap.removeByName, .{ .ce_reactions = true });
         pub const removeNamedItemNS = bridge.function(NamedNodeMap.removeByNameNS, .{ .ce_reactions = true });
         pub const item = bridge.function(_item, .{});
-        fn _item(self: *const NamedNodeMap, index: i32, frame: *Frame) !?*Attribute {
-            // the bridge.indexed handles this, so if we want
-            //   list.item(-2) to return the same as list[-2] we need to
-            // 1 - take an i32 for the index
-            // 2 - return null if it's < 0
-            if (index < 0) {
-                return null;
-            }
-            return self.getAtIndex(@intCast(index), frame);
+        fn _item(self: *const NamedNodeMap, index: u32, frame: *Frame) !?*Attribute {
+            return self.getAtIndex(index, frame);
         }
-        pub const symbol_iterator = bridge.iterator(NamedNodeMap.iterator, .{});
+        pub const array_iterator = bridge.arrayIterator(.{ .iterable = false });
     };
 };
 

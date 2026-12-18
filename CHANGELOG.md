@@ -11,6 +11,82 @@ Every commit bumps `.version` in `build.zig.zon` and adds an entry here:
 - **minor** (1.x.0) — new features or widened browser-API surface
 - **major** (x.0.0) — breaking changes
 
+## 1.6.0 — 2026-12-19
+- Merged upstream lightpanda `main` through ade493fe7 (147 commits since
+  1.5.0's base 38adfc2e2; 88 non-merge). Highlights:
+  - **New / widened surface**: CDP browser-level `Fetch` (intercepts every
+    target's requests), bidi `lp.getStructuredData` / `lp.getNodeDetails` /
+    `browsingContext.userPromptClosed` / `Page.javascriptDialogClosed`,
+    `<base target>` applied to links and forms, `window.fetch`/`matchMedia`/`open`
+    resolved on the correct frame, form owner on `fieldset`/`legend`/`object`/
+    `output`/`option`/`label`, `NodeList.item` takes an unsigned long, `style[0]`
+    index access, `:focus`/`:target`/`:focus-within` selectors, `videoWidth`/
+    `videoHeight` from the file's headers, markdown nested tables, and musl
+    builds (mimalloc on musl, `MI_DEFAULT_ALLOW_THP=1`).
+  - **Fixes**: flex row cross-axis alignment, hit test in paint order, `display:
+    contents` children laid out in their parent's flow, shrink-to-fit capped to
+    the available width, clipped aspect-ratio boxes, out-of-flow box height, every
+    JavaScript MIME type runs (and the `language` attribute is checked), ids
+    registered before an inserted script runs, live Range document fragments, proxy
+    HTTPS-auth passthrough (`detectAuthChallenge`), `ignoreMethod` honored during
+    cache checks, fragment `goto` stays in the page, `Browser.getVersion` reports
+    the host platform, orderfile regenerated.
+  - **Deps**: `zig-v8-fork` upgraded to v0.6.7 (V8 stays 15.5.35.13); the
+    prebuilt cache is keyed on the tag, so `make download-v8` refreshes it. The
+    prebuilt V8 archive name now encodes the ABI (musl gets a `_musl` suffix), so
+    a musl target no longer picks up the glibc archive at link time.
+- BladeBro **v4.9.2** (released 2026-12-16, the day after 1.5.0) checked and
+    adopted as the gate's instrument checkout: it changes only BladeBro's own
+    Rust wrapper (realbrowser/MCP/state), while the three things this fork's
+    release gate reads — `tests/vectors.html`, `tests/fixtures/native_behavior.js`
+    and `tools/diff_oracle` — are byte-identical to v4.9.1, so the baseline in
+    `tools/release-gate/baseline/` stays valid. The gate was re-run against a
+    v4.9.2 checkout (this release's transcript) and the CI pin moved v4.9.1 →
+    v4.9.2. No BladeBro code is vendored.
+- Conflict resolutions: six textual conflicts. `README.md` — the fork keeps its
+  own StealthPanda readme. `.github/workflows/release.yml` — the fork's
+  `stealthpanda` artifact naming combined with upstream's musl suffix and
+  glibc-only docs step. `Window.zig` — upstream's frame-less
+  `getInnerWidth`/`getInnerHeight`/`getOuterWidth` signatures (callers now pass
+  no frame) with the fork's WM-side-border and browser-UI-frame stealth math
+  kept inside. `http.zig` — upstream's named `sslCtxCallback` with the fork's
+  ClientHello stealth hooks (GREASE sigalgs, permutation, SCT/OCSP, ECH GREASE,
+  ticket clear, ML-DSA sigalgs, trust anchors) moved into it. `browser.zig` (CDP)
+  — self-identification keeps deriving from `stealth/identity.zig` rather than
+  upstream's host-platform reduced UA, so the CDP server's UA can never drift
+  from the claimed JS UA. `input.zig` — the fork's stealth imports kept alongside
+  upstream's `lp` import. Two auto-merged files also needed de-duplication:
+  `libcrypto.zig` (both sides had added overlapping boringssl externs) and
+  `tls_hooks.zig` (below).
+- TLS integration: upstream now ships its own brotli cert-compression
+  (`decompressCertBrotli`, registered in `sslCtxCallback`), which is what makes
+  boringssl advertise `compress_certificate` (001b). The fork's `tls_hooks.zig`
+  carried its own brotli decompressor for the same extension; registering brotli
+  twice would advertise the extension twice and diverge from Chrome's
+  single-entry payload (`02 00 02`), so the fork's decompressor is removed and
+  `applySslCtxHooks` now adds only `trust_anchors` (0xca34). The ClientHello wire
+  surface is unchanged — the gate's TLS diff confirms it is identical to Chrome
+  with 001b present exactly once.
+- Stealth Bench V1 (BladeBro's 80-site methodology, `tools/stealth-bench.mjs`,
+  visit-only) was not run for this release. The release gate above is the hard
+  gate and passed; the 80-site figure is a lower-bound measurement whose absolute
+  value is a property of the residential exit IP, not the browser, so skipping it
+  does not change what this release claims. It will be measured and recorded
+  (README bench table) in a later entry.
+- Release gate **PASS** (transcript
+  `docs/stealthpanda/captures/20261219-002431-release-gate-1.6.0.log`): vectors
+  107/107 (no vector lost, none newly failing), audit self-check identical,
+  consistency stamp stable (audio bit-identical to Chrome), window-shape family
+  gap not grown, differential oracle with no newly-divergent probe (only the
+  identity + frame-model keys moved, toward the reference), WebGL prototype
+  constants identical and no answer that matched Chrome before differs now
+  (REGRESSION=0), TLS ClientHello identical to Chrome (ciphers / groups /
+  sigalgs / ALPN / versions; `fe0d` ECH GREASE still off by default), sannysoft
+  rows identical. The "UA milestone 157 -> 158" note is the fixed r2 baseline's,
+  unchanged since 1.3.0 — the fork's claimed identity (Chrome 158.0.8127.107)
+  did not move in this merge. Window-shape keys differing from Chrome: 11 (was
+  16 at the r2 baseline).
+
 ## 1.5.0 — 2026-12-15
 - Merged upstream lightpanda `main` through 38adfc2e2 (107 commits since
   1.4.4's base 7fb792dac; 69 non-merge). Highlights:
